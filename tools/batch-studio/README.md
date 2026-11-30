@@ -58,8 +58,6 @@ update-desktop-database ~/.local/share/applications
 5. Проверка на чекере: https://check.geocoin.network — карта юнита покажет
    наименование, типографию, получателя, custody-путь.
 
-Полная операционная инструкция (включая якорение и сервер) —
-`docs/RUNBOOK-LIVE-SIDECHAIN-RU.md`.
 
 ## Пересборка Go-бинарников (редко нужно)
 
