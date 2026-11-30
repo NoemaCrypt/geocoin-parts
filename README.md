@@ -47,6 +47,7 @@ The core protection is cryptographic, not behavioral:
 | Path | Purpose |
 | --- | --- |
 | `docs/PARTS_REGISTRY_MVP_RU.md` | MVP plan: model, components, phases, threats (Russian) |
+| `docs/RUNBOOK-LIVE-SIDECHAIN-RU.md` | Runbook for the LIVE registered sidechain (operations, anchoring, redeems) (Russian) |
 | `schemas/` | Metadata schemas (`com.geocoin.parts.unit/v1`, custody/v1, canonical CBOR) |
 | `libs/merkle/` | Shared Merkle module: streaming reduction, canonical pairing, proofs, tests |
 | `services/provisioning/` | Streaming batch generator: unit_id + claim_code (Base58), batch_root |
@@ -173,6 +174,7 @@ protection).
 | Путь | Назначение |
 | --- | --- |
 | `docs/PARTS_REGISTRY_MVP_RU.md` | План MVP: модель, компоненты, фазы, угрозы |
+| `docs/RUNBOOK-LIVE-SIDECHAIN-RU.md` | **Runbook боевого сайдчейна** — операции, якорение, деплой батчей |
 | `docs/B2B_FOUNDATION_RU.md` | Контракт B2B-продуктов с L1 (policy, metadata hash, scope) |
 | `docs/BLOCKCHAIN_CAPABILITIES_RU.md` | Возможности L1: NFT, сайдчейны, мультиподписи |
 | `schemas/` | Схемы метаданных (`com.geocoin.parts.unit/v1`, custody/v1, canonical CBOR) |
