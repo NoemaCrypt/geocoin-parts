@@ -122,7 +122,11 @@ func drawLabelSVG(b *strings.Builder, l Label, x, y float64) {
 	fmt.Fprintf(b, "<text x=\"%.1f\" y=\"%.1f\" font-size=\"2.2\" font-family=\"monospace\" fill=\"#555\">batch %s</text>", x+3, y+18, svgEsc(l.BatchName))
 
 	// открытый QR (unit_id), слева
-	drawQRSVG(b, l.UnitID, x+3, y+20.5, 28)
+	outerData := l.PublicURL
+	if outerData == "" {
+		outerData = l.UnitID
+	}
+	drawQRSVG(b, outerData, x+3, y+20.5, 28)
 
 	// подпись под открытым QR
 	fmt.Fprintf(b, "<text x=\"%.1f\" y=\"%.1f\" font-size=\"2.3\" font-family=\"sans-serif\" fill=\"#000\">PUBLIC · verify on geocoin.network</text>", x+3, y+53)
@@ -244,7 +248,11 @@ func drawLabelPDF(c *content, l Label, x, y float64) {
 	c.Font("F3", 6.2).SetGray(0.4).Text(x+3, top-18, "batch "+ascii(l.BatchName)).SetGray(0)
 
 	// открытый QR (мм-координаты)
-	drawQRPDF(c, l.UnitID, x+3, top-20.5-28, 28)
+	outerData := l.PublicURL
+	if outerData == "" {
+		outerData = l.UnitID
+	}
+	drawQRPDF(c, outerData, x+3, top-20.5-28, 28)
 	drawQRFramePDF(c, x+3, top-20.5-28, 28, 1.4, 0.35)
 	c.Font("F1", 6.5).Text(x+3, top-52.5, "PUBLIC - verify")
 
