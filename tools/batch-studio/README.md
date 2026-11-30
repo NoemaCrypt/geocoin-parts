@@ -1,29 +1,69 @@
-# batch-studio — выпуск тиража GeoCoin Parts (GUI)
+# batch-studio — выпуск тиража (GUI)
 
-Настольное приложение (PySide6) в фирменном стиле GeoCoin: обёртка над
-`services/provisioning` (генерация батча) и `services/labelgen` (печать
-этикеток). Секреты (`secrets.tsv`) никогда не покидают рабочую машину —
-на сервер уходит только `server-upload/` (batch.json + units.csv без secrets).
+## Как запустить (самое главное)
 
-## Запуск
+**Вариант 1.** В меню приложений: **«GeoCoin Parts — Выпуск тиража»**
+(ярлык появляется после первого запуска установки, см. ниже).
 
-```sh
-cd tools/batch-studio
-python3 batch-studio.py            # рабочий каталог — корень geocoin-parts
+**Вариант 2.** В терминале:
+```bash
+~/geocoin-parts/tools/batch-studio/run.sh
 ```
 
-Требования: python3 + PySide6 (`pip install --user --break-system-packages PySide6`),
-Go-бинарники в `bin/` (пересборка: `go build` из `services/provisioning` и
-`services/labelgen` — см. команды в PROGRESS_MEMO).
+Это НЕ бинарник — это Python-приложение (PySide6). Бинарники (provision,
+labelgen) уже собраны в `bin/` и вызываются автоматически, вручную их
+запускать не нужно.
 
-## Поток
+### Установка (только один раз, если ещё не делали)
 
-1. «Новый тираж»: метка, число единиц, шаблон URL QR → `provision`
-   (units.csv / batch.json / secrets.tsv).
-2. «Этикетки»: `labelgen` → labels.pdf (A4 2×5, 90×54 мм), preview.html,
-   print-manifest.csv.
-3. Скретч-зону закрывать при печати; secrets.tsv и print-manifest.csv
-   уничтожить после печати.
-4. Деплой на сервер чекера: `scp server-upload/{batch.json,units.csv}`
-   в `/var/lib/geocoin-parts/batches/<batch>/` на 31.57.17.207, затем
-   перезапустить geocoin-parts.service.
+```bash
+python3 -m pip install --user --break-system-packages PySide6
+mkdir -p ~/.local/share/applications
+cat > ~/.local/share/applications/batch-studio.desktop <<EOF
+[Desktop Entry]
+Type=Application
+Name=GeoCoin Parts — Выпуск тиража
+Exec=$HOME/geocoin-parts/tools/batch-studio/run.sh
+Icon=$HOME/geocoin-parts/services/backend/internal/api/web/assets/geocoin-mark.png
+Terminal=false
+Categories=Utility;
+EOF
+update-desktop-database ~/.local/share/applications
+```
+
+## Что это
+
+Прототип (демо) настольного приложения выпуска тиража в стиле GeoCoin —
+заготовка для будущих бизнес-интеграций. Работает с **любыми сериализованными
+товарами** (электроника, инструменты, косметика, документы…), не только
+запчастями.
+
+Под капотом вызывает две утилиты репозитория:
+- `provision` — генерирует партию: unit_id + секреты, batch_root
+- `labelgen` — печатные листы A4 с этикетками (открытый QR + скретч-зона)
+
+Секреты (`secrets.tsv`) никогда не покидают рабочую машину — на сервер
+уходит только `server-upload/` (batch.json + units.csv без секретов).
+
+## Порядок работы в окне (5 шагов)
+
+1. **«Новый тираж»**: метка партии (уникальная!), число единиц, URL QR,
+   наименование имущества, адрес типографии, получатель.
+2. **«Сгенерировать тираж»** — батч создаётся и сам улетает на сервер
+   чекера (нужен SSH-пароль; галочка «сразу заливать» включена по умолчанию).
+3. **Этикетки** генерируются автоматически после деплоя → `labels.pdf`
+   (листы A4 2×5), `preview.html` — предпросмотр.
+4. **Печать**: скретч-зону закрыть при печати; после печати **уничтожить
+   `secrets.tsv` и `print-manifest.csv`**.
+5. Проверка на чекере: https://check.geocoin.network — карта юнита покажет
+   наименование, типографию, получателя, custody-путь.
+
+Полная операционная инструкция (включая якорение и сервер) —
+`docs/RUNBOOK-LIVE-SIDECHAIN-RU.md`.
+
+## Пересборка Go-бинарников (редко нужно)
+
+```sh
+cd services/provisioning && go build -o ../../tools/batch-studio/bin/provision ./cmd/provision
+cd services/labelgen    && go build -o ../../tools/batch-studio/bin/labelgen ./cmd/labelgen
+```

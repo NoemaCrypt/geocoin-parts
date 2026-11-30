@@ -40,9 +40,12 @@
 
 ## 1. Ежедневный цикл выпуска тиража (GUI, локальная машина)
 
+Запуск:
 ```bash
-cd ~/geocoin-parts/tools/batch-studio && python3 batch-studio.py
+~/geocoin-parts/tools/batch-studio/run.sh
 ```
+(или ярлык «GeoCoin Parts — Выпуск тиража» в меню приложений; это
+Python-приложение, бинарник не нужен — утилиты в `bin/` вызываются сами)
 
 1. **Новый тираж**: метка партии (уникальная!), число единиц, URL QR
    (`https://check.geocoin.network/u/{unit}`), наименование имущества,
