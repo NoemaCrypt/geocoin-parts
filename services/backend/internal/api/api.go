@@ -146,6 +146,9 @@ func (s *Server) HasPendingWork() bool {
 func (s *Server) Router() *http.ServeMux {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/unit/{id}", s.handleUnit)
+	mux.HandleFunc("GET /api/unit-by-code/{code}", s.handleUnitByCode)
+	mux.HandleFunc("GET /u/{id}", s.handleWeb)
+	mux.HandleFunc("GET /r/{code}", s.handleWeb)
 	mux.HandleFunc("GET /api/unit/{id}/proof", s.handleProof)
 	mux.HandleFunc("POST /api/scan", s.handleScan)
 	mux.HandleFunc("POST /api/redeem", s.handleRedeem)
@@ -521,8 +524,22 @@ type httpResp struct {
 	Unit    unitState `json:"unit,omitempty"`
 }
 
+// handleUnitByCode — поиск unit_id по секретному коду (для глубоких ссылок
+// scratch-QR: страница /r/{code} подставляет юнит в поле погашения).
+func (s *Server) handleUnitByCode(w http.ResponseWriter, r *http.Request) {
+	code := strings.NewReplacer("-", "", " ", "").Replace(r.PathValue("code"))
+	uid, batchID, ok := s.Chain.FindUnitByCode(code)
+	if !ok {
+		writeJSON(w, httpResp{OK: false, Error: "UNIT_NOT_FOUND", Message: "Единица по коду не найдена."}, 404)
+		return
+	}
+	writeJSON(w, map[string]any{
+		"ok": true, "unit_id": hex.EncodeToString(uid[:]), "batch_id": batchID,
+	})
+}
+
 func (s *Server) handleWeb(w http.ResponseWriter, r *http.Request) {
-	if r.URL.Path == "/" {
+	if r.URL.Path == "/" || strings.HasPrefix(r.URL.Path, "/u/") || strings.HasPrefix(r.URL.Path, "/r/") {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		if s.DemoScan {
 			_, _ = w.Write(webChecker)

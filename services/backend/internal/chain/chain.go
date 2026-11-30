@@ -259,3 +259,19 @@ func ScanLines(logPath string, fn func(ScanRecord) error) error {
 	}
 	return s.Err()
 }
+
+// FindUnitByCode ищет unit_id по секретному коду (глубокие ссылки scratch-QR):
+// перебор батчей с проверкой claim_hash. Дорого на гигантских реестрах —
+// для прототипа достаточно (тысячи единиц = тысячи хешей на запрос).
+func (c *Chain) FindUnitByCode(claimCode string) (unitID [32]byte, batchID string, ok bool) {
+	for _, b := range c.Batches {
+		for uid := range b.Units {
+			want := b.Units[uid]
+			h := sha256.Sum256(append(append([]byte("geocoin:parts:claim:v1"), uid[:]...), []byte(claimCode)...))
+			if h == want {
+				return uid, b.ID, true
+			}
+		}
+	}
+	return unitID, "", false
+}

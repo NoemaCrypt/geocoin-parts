@@ -38,6 +38,7 @@ type Label struct {
 	BatchName        string
 	Serial           string // короткий публичный серийник (первые 16 hex)
 	PublicURL        string // что кодирует внешний QR (страница проверки)
+	RedeemURL        string // что кодирует scratch-QR: глубокая ссылка активации /r/{code}
 	Item             string // наименование имущества (детали)
 	IssueAddress     string // адрес выпуска (типография)
 	RecipientName    string // кому передана партия: наименование
@@ -130,7 +131,11 @@ func drawLabelSVG(b *strings.Builder, l Label, x, y float64) {
 	sx, sy, sw, sh := x+36, y+20.5, LabelW-36-3, 32.0
 	fmt.Fprintf(b, "<rect x=\"%.1f\" y=\"%.1f\" width=\"%.1f\" height=\"%.1f\" fill=\"none\" stroke=\"#000\" stroke-width=\"0.3\" stroke-dasharray=\"1.4 1\"/>", sx, sy, sw, sh)
 	fmt.Fprintf(b, "<text x=\"%.1f\" y=\"%.1f\" font-size=\"2.4\" font-weight=\"bold\" font-family=\"sans-serif\" fill=\"#000\">INSTALL CODE — under scratch</text>", sx+2, sy+5)
-	drawQRSVG(b, strings.ReplaceAll(l.ClaimCode, "-", ""), sx+2, sy+6.5, 15.5)
+	scratchData := l.RedeemURL
+	if scratchData == "" { // фолбэк для старых батчей без RedeemURL
+		scratchData = strings.ReplaceAll(l.ClaimCode, "-", "")
+	}
+	drawQRSVG(b, scratchData, sx+2, sy+6.5, 15.5)
 	fmt.Fprintf(b, "<text x=\"%.1f\" y=\"%.1f\" font-size=\"2.5\" font-family=\"monospace\" fill=\"#000\">%s</text>", sx+2, sy+27, l.ClaimCode)
 	fmt.Fprintf(b, "<text x=\"%.1f\" y=\"%.1f\" font-size=\"1.9\" font-family=\"sans-serif\" fill=\"#555\">or type the code, groups of 6, no 0/O/1/I/l</text>", sx+2, sy+30.2)
 
@@ -247,7 +252,11 @@ func drawLabelPDF(c *content, l Label, x, y float64) {
 	sx, sw, sh := x+36, LabelW-36-3, 32.0
 	c.DashedRect(sx, top-20.5-sh, sw, sh)
 	c.Font("F2", 6.8).Text(sx+2, top-25.5, "INSTALL CODE - under scratch")
-	drawQRPDF(c, strings.ReplaceAll(l.ClaimCode, "-", ""), sx+2, top-27-15.5, 15.5)
+	scratchData := l.RedeemURL
+	if scratchData == "" {
+		scratchData = strings.ReplaceAll(l.ClaimCode, "-", "")
+	}
+	drawQRPDF(c, scratchData, sx+2, top-27-15.5, 15.5)
 	drawQRFramePDF(c, sx+2, top-27-15.5, 15.5, 1.2, 0.35)
 	c.Font("F3", 7.1).Text(sx+2, top-47, l.ClaimCode)
 	c.Font("F1", 5.4).SetGray(0.4).Text(sx+2, top-50.2, "or type the code, groups of 6, no 0/O/1/I/l").SetGray(0)

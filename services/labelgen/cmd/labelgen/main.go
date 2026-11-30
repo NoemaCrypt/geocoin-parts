@@ -54,6 +54,15 @@ func main() {
 	}
 	defer f.Close()
 
+	// redeemURLBase — база публичного URL: urlTmpl без хвоста "/u/{unit}".
+	// https://host/u/{unit} -> https://host
+	redeemURLBase := func(tmpl string) string {
+		if i := strings.Index(tmpl, "/u/{unit}"); i >= 0 {
+			return tmpl[:i]
+		}
+		return strings.TrimSuffix(tmpl, "/")
+	}
+
 	var labels []sheet.Label
 	cr := csv.NewReader(f)
 	cr.Comma = '\t'
@@ -75,12 +84,15 @@ func main() {
 			BatchName:        meta.Label,
 			Serial:           rec[0][:16],
 			PublicURL:        strings.ReplaceAll(*urlTmpl, "{unit}", rec[0]),
+			// scratch-QR -> глубокая ссылка активации: база urlTmpl (без /u/{unit}) + /r/{code}
+			RedeemURL:        redeemURLBase(*urlTmpl) + "/r/" + strings.ReplaceAll(rec[1], "-", ""),
 			Item:             meta.Item,
 			IssueAddress:     meta.IssueAddress,
 			RecipientName:    meta.RecipientName,
 			RecipientAddress: meta.RecipientAddress,
 		})
 	}
+
 	if len(labels) == 0 {
 		log.Fatal("нет этикеток для печати")
 	}

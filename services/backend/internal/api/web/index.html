@@ -761,11 +761,39 @@ function render(st, extraMsg, ok, celebrate) {
   meta.innerHTML = metaHtml;
 }
 
+// глубокие ссылки вместо мобильного приложения:
+// /u/{unit} — проверка с подставленным unit_id;
+// /r/{claim_code} — scratch-QR: unit подставляется по коду, код — в поле погашения
+async function deepLink() {
+  const p = location.pathname;
+  let m = p.match(/^\/u\/([0-9a-fA-F]{64})$/);
+  if (m) {
+    document.getElementById('unit').value = m[1].toLowerCase();
+    await check();
+    return;
+  }
+  m = p.match(/^\/r\/([A-Za-z0-9]+)$/);
+  if (m) {
+    const code = m[1];
+    try {
+      const res = await fetch('/api/unit-by-code/' + encodeURIComponent(code));
+      const d = await res.json();
+      if (d.ok && d.unit_id) {
+        document.getElementById('unit').value = d.unit_id;
+        await check();
+        document.getElementById('code').value = code;
+        document.getElementById('code').focus();
+      }
+    } catch (e) {}
+  }
+}
+
 try {
   applyLocale(localStorage.getItem(localeKey) || (navigator.language || 'ru').slice(0, 2));
 } catch {
   applyLocale('ru');
 }
+deepLink();
 </script></script>
 </body>
 </html>
