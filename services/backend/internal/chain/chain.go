@@ -33,6 +33,12 @@ type Batch struct {
 	ID    string
 	Label string
 	Root  [32]byte
+	// Метаданные партии из batch.json (прототип: заполняются из batch-studio);
+	// не участвуют в якорении — только отображение.
+	Item             string
+	IssueAddress     string
+	RecipientName    string
+	RecipientAddress string
 	Units map[[32]byte][32]byte // unit_id -> claim_hash
 	Leaves [][32]byte           // листья в порядке units.csv (детерминизм дерева)
 	Spent map[[32]byte]bool
@@ -56,11 +62,15 @@ func LoadBatch(dir string) (*Batch, error) {
 		return nil, err
 	}
 	var meta struct {
-		BatchID    string `json:"batch_id"`
-		Label      string `json:"label"`
-		Units      int    `json:"units"`
-		BatchRoot  string `json:"batch_root"`
-		LeafDomain string `json:"leaf_domain"`
+		BatchID          string `json:"batch_id"`
+		Label            string `json:"label"`
+		Units            int    `json:"units"`
+		BatchRoot        string `json:"batch_root"`
+		LeafDomain       string `json:"leaf_domain"`
+		Item             string `json:"item"`
+		IssueAddress     string `json:"issue_address"`
+		RecipientName    string `json:"recipient_name"`
+		RecipientAddress string `json:"recipient_address"`
 	}
 	if err := json.Unmarshal(raw, &meta); err != nil {
 		return nil, err
@@ -79,9 +89,13 @@ func LoadBatch(dir string) (*Batch, error) {
 	var root [32]byte
 	copy(root[:], rootBytes)
 	b := &Batch{
-		ID:    meta.BatchID,
-		Label: meta.Label,
-		Root:  root,
+		ID:               meta.BatchID,
+		Label:            meta.Label,
+		Root:             root,
+		Item:             meta.Item,
+		IssueAddress:     meta.IssueAddress,
+		RecipientName:    meta.RecipientName,
+		RecipientAddress: meta.RecipientAddress,
 		Units: make(map[[32]byte][32]byte, meta.Units),
 		Spent: make(map[[32]byte]bool),
 		VIN:   make(map[[32]byte][32]byte),

@@ -1,6 +1,13 @@
-# GeoCoin Parts — Anti-Counterfeit Auto-Parts Registry ("Banknote" UTXO / One-Time Claim)
+# GeoCoin Parts — Anti-Counterfeit Registry ("Banknote" UTXO / One-Time Claim)
 
 ## English
+
+> **⚠ Prototype (demo) application.** This repository is a working prototype
+> built for future business integrations: a reference implementation of the
+> issuance → verification → redemption → custody pipeline on the GeoCoin
+> network. It is deliberately product-agnostic — the same registry covers
+> any serialized goods (electronics, tools, cosmetics, spare parts,
+> collectibles, documents), not a specific industry.
 
 **GeoCoin Parts is B2B application software** (verification backend, batch
 provisioning, label printing) that works as a **client of the GeoCoin
@@ -22,11 +29,11 @@ The core protection is cryptographic, not behavioral:
   `claim_hash = SHA-256("geocoin:parts:claim:v1" || unit_id || code)`.
   A counterfeiter can copy the public QR, but cannot learn the secret
   without opening genuine packaging — and the factory prints each code once.
-- **One-time redemption ("banknote").** Installing the part burns the unit:
-  the code is validated against `claim_hash` with a Merkle proof to
-  `batch_root` and can never be used again. A cloned label fails the
-  moment the genuine owner redeems it — every subsequent redemption
-  attempt gets 409 "already redeemed".
+- **One-time redemption ("banknote").** Activation (first redemption by the
+  genuine owner) burns the unit: the code is validated against `claim_hash`
+  with a Merkle proof to `batch_root` and can never be used again. A cloned
+  label fails the moment the genuine owner redeems it — every subsequent
+  redemption attempt gets 409 "already redeemed".
 - **Secondary anomaly signals** (risk engine): abnormal verification
   frequency and scan locations that contradict the custody geofences —
   useful for spotting clone farms early, but they only complement the
@@ -63,7 +70,7 @@ bash scripts/demo-cycle.sh 1000       # same on the mock chain, no node needed
 bash scripts/demo-print.sh            # label print run (PDF/SVG) from a batch
 ```
 
-Web checker: `http://127.0.0.1:8087/` — part verification, part journey
+Web checker: `http://127.0.0.1:8087/` — product verification, product journey
 (Factory → dealer), verdicts (genuine / grey import / critical anomaly /
 already redeemed), scratch-code redemption panel. The "Demo scan" button
 appears only when the backend is started with `-demo-scan` (demo stands).
@@ -113,14 +120,22 @@ The MVP pilot is **closed** (see `PROGRESS_MEMO.md`, Russian):
 3. **(в)** Print profile: labelgen (vector PDF/SVG, public QR + scratch zone
    with the install code), print manifest for the print run.
 
-Target pilot profile: **OEM automotive at Porsche scale (1,000,000 units)**; the backend is operated by the factory;
-VIN — hash only with an off-chain salt. Next steps — the "Дальше" section in
-`PROGRESS_MEMO.md` (print partner, Android wallet, freeze quorum, RocksDB,
-`/api/scan` protection).
+Target profile: **large manufacturers and brands of serialized products**
+(prototype scale: 1,000,000 units); the backend is operated by the
+manufacturer. Optional product-specific identifiers are hashed only with an
+off-chain salt. Next steps — the "Дальше" section in `PROGRESS_MEMO.md`
+(print partner, Android wallet, freeze quorum, RocksDB, `/api/scan`
+protection).
 
 ---
 
 ## Русский
+
+> **⚠ Прототип (демо-приложение).** Репозиторий — рабочий прототип для будущих
+> бизнес-интеграций: референсная реализация конвейера выпуск → проверка →
+> погашение → custody в сети GeoCoin. Регистр намеренно не привязан к отрасли:
+> тот же реестр покрывает любые сериализованные товары (электроника, инструменты,
+> косметика, запчасти, коллекционные предметы, документы), а не конкретную нишу.
 
 **GeoCoin Parts — это B2B-прикладное ПО** (verification backend, генерация
 батчей, печать этикеток), работающее **как клиент сети GeoCoin**: оно
@@ -141,7 +156,8 @@ VIN — hash only with an off-chain salt. Next steps — the "Дальше" sect
   на-цепи только `claim_hash = SHA-256("geocoin:parts:claim:v1" || unit_id ||
   code)`. Подделщик может скопировать публичный QR, но не узнает секрет, не
   вскрыв подлинную упаковку, — а завод печатает каждый код ровно один раз.
-- **Одноразовое погашение («банкнота»).** Установка детали сжигает единицу:
+- **Одноразовое погашение («банкнота»).** Активация (первое погашение
+  подлинным владельцем) сжигает единицу:
   код проверяется против `claim_hash` с Merkle-пруфом к `batch_root` и больше
   никогда не используется. Клонированная этикетка «умирает» в момент, когда
   владелец подлинника гасит свой код, — каждая следующая попытка погашения
@@ -182,7 +198,7 @@ bash scripts/demo-cycle.sh 1000       # то же на mock-цепи, без н�
 bash scripts/demo-print.sh            # тираж этикеток (PDF/SVG) из батча
 ```
 
-Web-checker: `http://127.0.0.1:8087/` — проверка детали, путь детали
+Web-checker: `http://127.0.0.1:8087/` — проверка товара, путь товара
 (Завод → дилер), вердикты (оригинал / серый импорт / критическая аномалия /
 уже погашена), панель погашения кодом под скретчем. Кнопка «Демо-скан»
 появляется только при запуске backend с `-demo-scan` (стенды).
@@ -230,7 +246,9 @@ RPC (тот же API). Бинарник ноды и статические би�
 3. **(в)** Тиражный профиль печати: labelgen (векторный PDF/SVG, открытый QR
    + скретч-зона с кодом установки), print-manifest для сверки тиража.
 
-Целевой профиль пилота: **OEM automotive в масштабе Porsche (1 000 000 единиц)**; backend эксплуатирует завод; VIN —
-только хеш с off-chain солью. Следующие шаги — раздел «Дальше» в
+Целевой профиль: **крупные производители и бренды сериализованных товаров**
+(масштаб прототипа: 1 000 000 единиц); backend эксплуатирует производитель.
+Опциональные отраслевые идентификаторы (VIN и т.п.) — только хеш с off-chain
+солью. Следующие шаги — раздел «Дальше» в
 `PROGRESS_MEMO.md` (типография, Android-кошелёк, freeze-кворум, RocksDB,
 защита `/api/scan`).

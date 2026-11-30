@@ -267,6 +267,11 @@ type unitState struct {
 	RedeemedAt int64    `json:"redeemed_at,omitempty"`
 	BatchID    string   `json:"batch_id,omitempty"`
 	BatchRoot  string   `json:"batch_root,omitempty"`
+	// Метаданные партии (те же поля, что задаёт batch-studio при выпуске):
+	Item             string `json:"item,omitempty"`
+	IssueAddress     string `json:"issue_address,omitempty"`
+	RecipientName    string `json:"recipient_name,omitempty"`
+	RecipientAddress string `json:"recipient_address,omitempty"`
 	ScansTotal int      `json:"scans_total"`
 	Scans24h   int      `json:"scans_24h"`
 	RiskScore  int      `json:"risk_score"`
@@ -292,6 +297,12 @@ func (s *Server) unitState(id string, now int64) unitState {
 	st.Found = true
 	st.BatchID = batchID
 	st.BatchRoot = s.Chain.BatchRootHex(batchID)
+	if b := s.Chain.Batches[batchID]; b != nil {
+		st.Item = b.Item
+		st.IssueAddress = b.IssueAddress
+		st.RecipientName = b.RecipientName
+		st.RecipientAddress = b.RecipientAddress
+	}
 	if spent {
 		st.Status = "redeemed"
 		st.RedeemedAt = redeemedAt

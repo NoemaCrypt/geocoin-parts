@@ -395,6 +395,7 @@ const I18N = {
     lead: "Сканируйте QR на коробке или введите unit_id. Проверка до покупки бесплатна и не вскрывает скретч-слой; статус детали якорится в блокчейн GeoCoin.",
     netChip: "узел проверки",
     checkTitle: "Проверить подлинность", checkHint: "unit_id · hex64", sampleTry: "Попробуйте пример детали:",
+    batchItem: "Имущество:", batchIssued: "Выпущено (типография):", batchRecipient: "Передано:",
     unitPh: "unit_id (hex, 64)", btnCheck: "Проверить", btnDemo: "Демо-скан",
     statTotal: "сканов всего", stat24: "за 24 ч", statRisk: "риск / 100",
     redeemTitle: "Установка на автомобиль", redeemHint: "код под скретчем",
@@ -424,6 +425,7 @@ const I18N = {
     lead: "Scan the QR on the box or enter the unit_id. Pre-purchase verification is free and never opens the scratch layer; the part status is anchored to the GeoCoin blockchain.",
     netChip: "verification node",
     checkTitle: "Verify authenticity", checkHint: "unit_id · hex64", sampleTry: "Try a sample part:",
+    batchItem: "Item:", batchIssued: "Printed at:", batchRecipient: "Transferred to:",
     unitPh: "unit_id (hex, 64)", btnCheck: "Verify", btnDemo: "Demo scan",
     statTotal: "scans total", stat24: "in 24 h", statRisk: "risk / 100",
     redeemTitle: "Install on vehicle", redeemHint: "code under scratch",
@@ -453,6 +455,7 @@ const I18N = {
     lead: "Scannen Sie den QR-Code auf der Verpackung oder geben Sie die unit_id ein. Die Prüfung vor dem Kauf ist kostenlos und öffnet die Rubbelschicht nicht; der Teilestatus wird in die GeoCoin-Blockchain verankert.",
     netChip: "verifikationsknoten",
     checkTitle: "Echtheit prüfen", checkHint: "unit_id · hex64", sampleTry: "Beispieldetail testen:",
+    batchItem: "Artikel:", batchIssued: "Gedruckt bei:", batchRecipient: "Übergeben an:",
     unitPh: "unit_id (hex, 64)", btnCheck: "Prüfen", btnDemo: "Demo-Scan",
     statTotal: "Scans gesamt", stat24: "in 24 Std.", statRisk: "Risiko / 100",
     redeemTitle: "Fahrzeugmontage", redeemHint: "Code unter Rubbelschicht",
@@ -482,6 +485,7 @@ const I18N = {
     lead: "Escanee el QR de la caja o introduzca el unit_id. La verificación previa a la compra es gratuita y no abre la capa de raspar; el estado de la pieza se ancla en la blockchain de GeoCoin.",
     netChip: "nodo de verificación",
     checkTitle: "Verificar autenticidad", checkHint: "unit_id · hex64", sampleTry: "Probar una pieza de ejemplo:",
+    batchItem: "Artículo:", batchIssued: "Impreso en:", batchRecipient: "Entregado a:",
     unitPh: "unit_id (hex, 64)", btnCheck: "Verificar", btnDemo: "Escaneo demo",
     statTotal: "escaneos totales", stat24: "en 24 h", statRisk: "riesgo / 100",
     redeemTitle: "Instalación en vehículo", redeemHint: "código bajo capa rasparable",
@@ -511,6 +515,7 @@ const I18N = {
     lead: "扫描包装盒上的二维码或输入 unit_id。购买前验证免费，且不会刮开刮刮层；零件状态锚定于 GeoCoin 区块链。",
     netChip: "验证节点",
     checkTitle: "验证真伪", checkHint: "unit_id · hex64", sampleTry: "试试示例零件：",
+    batchItem: "物品：", batchIssued: "印刷地址：", batchRecipient: "交付至：",
     unitPh: "unit_id（十六进制，64 位）", btnCheck: "验证", btnDemo: "演示扫描",
     statTotal: "累计扫描", stat24: "24 小时内", statRisk: "风险 / 100",
     redeemTitle: "安装到车辆", redeemHint: "刮刮层下的代码",
@@ -701,7 +706,13 @@ function render(st, extraMsg, ok) {
     el.className = 'verdict verdict--ok';
     el.innerHTML = '<b>' + t('vOkDefault') + '</b><br>' + t('vOkStatus');
   }
-  meta.innerHTML = 'batch_root: <code>' + (st.batch_root || '—') + '</code><br>unit_id: <code>' + (st.unit_id || '—') + '</code>';
+  const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+  let metaHtml = 'batch_root: <code>' + (st.batch_root || '—') + '</code><br>unit_id: <code>' + (st.unit_id || '—') + '</code>';
+  if (st.item) metaHtml += '<br>' + t('batchItem') + ' <code>' + esc(st.item) + '</code>';
+  if (st.issue_address) metaHtml += '<br>' + t('batchIssued') + ' <code>' + esc(st.issue_address) + '</code>';
+  if (st.recipient_name || st.recipient_address)
+    metaHtml += '<br>' + t('batchRecipient') + ' <code>' + [st.recipient_name, st.recipient_address].filter(Boolean).map(esc).join(', ') + '</code>';
+  meta.innerHTML = metaHtml;
 }
 
 try {
