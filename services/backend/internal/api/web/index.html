@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark light">
 <meta name="theme-color" content="#080B10">
-<title>GeoCoin Parts — проверка детали</title>
+<title>GeoCoin Parts — проверка подлинности товара</title>
 <link rel="icon" href="/assets/geocoin-mark.png" type="image/png">
 <style>
   @font-face { font-family: "Manrope Variable"; src: url(/assets/manrope-cyrillic-wght-normal.woff2) format("woff2"); font-weight: 200 800; unicode-range: U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116; font-display: swap; }
@@ -309,9 +309,9 @@
   <span class="coordinate coordinate--north" aria-hidden="true">N 53° 54′</span>
   <span class="coordinate coordinate--east" aria-hidden="true">E 27° 33′</span>
   <div class="hero__shell">
-    <p class="tagline"><svg viewBox="0 0 24 24" style="width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:1.6"><path d="M12 3 4 6v6c0 4.4 3.2 7.6 8 9 4.8-1.4 8-4.6 8-9V6l-8-3Z" stroke-linejoin="round"/></svg><span data-i18n="tagline">Антиконтрафактный реестр автозапчастей</span></p>
-    <h1 data-i18n="h1">Проверка детали</h1>
-    <p class="lead"><span data-i18n="lead">Сканируйте QR на коробке или введите unit_id. Проверка до покупки бесплатна и не вскрывает скретч-слой; статус детали якорится в блокчейн GeoCoin.</span></p>
+    <p class="tagline"><svg viewBox="0 0 24 24" style="width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:1.6"><path d="M12 3 4 6v6c0 4.4 3.2 7.6 8 9 4.8-1.4 8-4.6 8-9V6l-8-3Z" stroke-linejoin="round"/></svg><span data-i18n="tagline">Реестр подлинности товаров — для любых продуктов</span></p>
+    <h1 data-i18n="h1">Проверка товара</h1>
+    <p class="lead"><span data-i18n="lead">Сканируйте QR на упаковке или введите unit_id. Проверка до покупки бесплатна и не вскрывает скретч-слой; статус товара якорится в блокчейн GeoCoin.</span></p>
   </div>
 </section>
 
@@ -325,7 +325,7 @@
     </div>
     <input id="unit" class="field" placeholder="unit_id (hex, 64)" data-i18n-ph="unitPh" spellcheck="false">
     <div class="sample-row">
-      <span data-i18n="sampleTry">Попробуйте пример детали:</span>
+      <span data-i18n="sampleTry">Попробуйте пример товара:</span>
       <button class="sample-chip" id="sampleChip" onclick="useSample()" title="bc7bba35bad20f0d2b60addbf0752e4919b6c4ede19bcebed9dab66c81408ea6">bc7bba35…408ea6</button>
     </div>
     <div class="actions">
@@ -349,7 +349,7 @@
     <div class="flags" id="flags"></div>
 
     <div class="custody" id="custodyCard">
-      <div class="custody__title" data-i18n="custodyTitle">Путь детали</div>
+      <div class="custody__title" data-i18n="custodyTitle">Путь товара</div>
       <div id="custodyPath"></div>
     </div>
     <div class="meta" id="meta"></div>
@@ -358,7 +358,7 @@
   <div class="panel" id="redeemCard" style="display:none">
     <div class="panel__header">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3v5h5"/><path d="M5 3h9l5 5v13a0 0 0 0 1 0 0H5a0 0 0 0 1 0 0V3Z" stroke-linejoin="round"/></svg>
-      <h2 data-i18n="redeemTitle">Установка на автомобиль</h2>
+      <h2 data-i18n="redeemTitle">Активация (погашение кода)</h2>
       <span class="hint" data-i18n="redeemHint">код под скретчем</span>
     </div>
     <input id="code" class="field" placeholder="XXXXXX-XXXXXX-XXXXXX-XXXXXX" spellcheck="false" autocomplete="off">
@@ -389,19 +389,19 @@ const LOCALES = {
 
 const I18N = {
   ru: {
-    title: "GeoCoin Parts — проверка детали",
-    tagline: "Антиконтрафактный реестр автозапчастей",
-    h1: "Проверка детали",
-    lead: "Сканируйте QR на коробке или введите unit_id. Проверка до покупки бесплатна и не вскрывает скретч-слой; статус детали якорится в блокчейн GeoCoin.",
+    title: "GeoCoin Parts — проверка подлинности товара",
+    tagline: "Реестр подлинности товаров — для любых продуктов",
+    h1: "Проверка товара",
+    lead: "Сканируйте QR на упаковке или введите unit_id. Проверка до покупки бесплатна и не вскрывает скретч-слой; статус товара якорится в блокчейн GeoCoin.",
     netChip: "узел проверки",
-    checkTitle: "Проверить подлинность", checkHint: "unit_id · hex64", sampleTry: "Попробуйте пример детали:",
+    checkTitle: "Проверить подлинность", checkHint: "unit_id · hex64", sampleTry: "Попробуйте пример товара:",
     batchItem: "Имущество:", batchIssued: "Выпущено (типография):", batchRecipient: "Передано:",
     unitPh: "unit_id (hex, 64)", btnCheck: "Проверить", btnDemo: "Демо-скан",
     statTotal: "сканов всего", stat24: "за 24 ч", statRisk: "риск / 100",
-    redeemTitle: "Установка на автомобиль", redeemHint: "код под скретчем",
-    codePh: "XXXXXX-XXXXXX-XXXXXX-XXXXXX", btnRedeem: "Погасить (установить)",
-    redeemNote: "Не вскрывайте упаковку до покупки. Погашение необратимо и фиксируется в блокчейне: после установки код повторно использовать нельзя — клоны этикетки мгновенно выявляются.",
-    custodyTitle: "Путь детали",
+    redeemTitle: "Активация (погашение кода)", redeemHint: "код под скретчем",
+    codePh: "XXXXXX-XXXXXX-XXXXXX-XXXXXX", btnRedeem: "Погасить (активировать)",
+    redeemNote: "Не вскрывайте упаковку до покупки. Погашение необратимо и фиксируется в блокчейне: после активации код повторно использовать нельзя — клоны этикетки мгновенно выявляются.",
+    custodyTitle: "Путь товара",
     holderFactory: "Завод (выпуск ОТК)",
     region: (r, lat, lon) => "допустимый регион: " + r + " км от " + lat + ", " + lon,
     factory: "Завод",
@@ -410,28 +410,28 @@ const I18N = {
     alertUnit: "Введите unit_id из secrets.tsv",
     vNotFound: "Единица не найдена в реестре. Подделка или другая сеть.",
     vRedeemed: (d) => "ВНИМАНИЕ: код уже был погашен " + d + "! Высокий риск подделки (клонированная этикетка).",
-    vCritical: "КРИТИЧЕСКАЯ АНОМАЛИЯ: деталь вне региона официального дилера и есть признаки клонирования. Рекомендовано расследование и freeze партии.",
-    vGeo: "ГЕО-АНОМАЛИЯ: физическая деталь не могла перемещаться так быстро. Вероятно, этикетка клонирована.",
-    vScanCount: (n) => "Подозрительная активность: этот код проверяли " + n + " раз за сутки. Оригинал, не активирована — но проверьте упаковку.",
-    vMismatch: (name, c) => "Серый импорт или подделка. Деталь числится за " + name + " (" + c + "), но отсканирована вне его региона.",
-    vOkRedeemed: "Деталь погашена и привязана к автомобилю. Жизненный цикл закрыт.",
-    vOkDefault: "Оригинал. Выпущено заводом, ни разу не устанавливалось.",
+    vCritical: "КРИТИЧЕСКАЯ АНОМАЛИЯ: товар вне региона официального дистрибьютора и есть признаки клонирования. Рекомендовано расследование и freeze партии.",
+    vGeo: "ГЕО-АНОМАЛИЯ: физический товар не мог перемещаться так быстро. Вероятно, этикетка клонирована.",
+    vScanCount: (n) => "Подозрительная активность: этот код проверяли " + n + " раз за сутки. Оригинал, не активирован — но проверьте упаковку.",
+    vMismatch: (name, c) => "Серый импорт или подделка. Товар числится за " + name + " (" + c + "), но отсканирован вне его региона.",
+    vOkRedeemed: "Товар активирован первым владельцем. Жизненный цикл закрыт.",
+    vOkDefault: "Оригинал. Выпущено производителем, ещё не активирован.",
     vOkStatus: "Статус: в обращении.",
   },
   en: {
-    title: "GeoCoin Parts — part verification",
-    tagline: "Anti-counterfeit registry for auto parts",
-    h1: "Verify a part",
-    lead: "Scan the QR on the box or enter the unit_id. Pre-purchase verification is free and never opens the scratch layer; the part status is anchored to the GeoCoin blockchain.",
+    title: "GeoCoin Parts — product authenticity",
+    tagline: "Authenticity registry for products of any kind",
+    h1: "Verify a product",
+    lead: "Scan the QR on the packaging or enter the unit_id. Pre-purchase verification is free and never opens the scratch layer; the product status is anchored to the GeoCoin blockchain.",
     netChip: "verification node",
-    checkTitle: "Verify authenticity", checkHint: "unit_id · hex64", sampleTry: "Try a sample part:",
+    checkTitle: "Verify authenticity", checkHint: "unit_id · hex64", sampleTry: "Try a sample product:",
     batchItem: "Item:", batchIssued: "Printed at:", batchRecipient: "Transferred to:",
     unitPh: "unit_id (hex, 64)", btnCheck: "Verify", btnDemo: "Demo scan",
     statTotal: "scans total", stat24: "in 24 h", statRisk: "risk / 100",
-    redeemTitle: "Install on vehicle", redeemHint: "code under scratch",
-    codePh: "XXXXXX-XXXXXX-XXXXXX-XXXXXX", btnRedeem: "Redeem (install)",
-    redeemNote: "Do not open the packaging before purchase. Redemption is irreversible and recorded on-chain: after installation the code cannot be reused — label clones are detected instantly.",
-    custodyTitle: "Part journey",
+    redeemTitle: "Activation (redeem code)", redeemHint: "code under scratch",
+    codePh: "XXXXXX-XXXXXX-XXXXXX-XXXXXX", btnRedeem: "Redeem (activate)",
+    redeemNote: "Do not open the packaging before purchase. Redemption is irreversible and recorded on-chain: after activation the code cannot be reused — label clones are detected instantly.",
+    custodyTitle: "Product journey",
     holderFactory: "Factory (QA release)",
     region: (r, lat, lon) => "allowed region: " + r + " km from " + lat + ", " + lon,
     factory: "Factory",
@@ -440,28 +440,28 @@ const I18N = {
     alertUnit: "Enter a unit_id from secrets.tsv",
     vNotFound: "Unit not found in the registry. Counterfeit or another network.",
     vRedeemed: (d) => "WARNING: this code was already redeemed " + d + "! High risk of counterfeit (cloned label).",
-    vCritical: "CRITICAL ANOMALY: the part is outside the official dealer's region and shows signs of cloning. Investigation and a batch freeze are recommended.",
-    vGeo: "GEO ANOMALY: a physical part could not move this fast. The label is likely cloned.",
-    vScanCount: (n) => "Suspicious activity: this code was checked " + n + " times in 24 hours. Genuine and not yet installed — but inspect the packaging.",
-    vMismatch: (name, c) => "Grey import or counterfeit. The part is assigned to " + name + " (" + c + ") but was scanned outside its region.",
-    vOkRedeemed: "Part redeemed and linked to a vehicle. Lifecycle closed.",
-    vOkDefault: "Genuine. Released by the factory, never installed.",
+    vCritical: "CRITICAL ANOMALY: the product is outside the official distributor's region and shows signs of cloning. Investigation and a batch freeze are recommended.",
+    vGeo: "GEO ANOMALY: a physical product could not move this fast. The label is likely cloned.",
+    vScanCount: (n) => "Suspicious activity: this code was checked " + n + " times in 24 hours. Genuine and not yet activated — but inspect the packaging.",
+    vMismatch: (name, c) => "Grey import or counterfeit. The product is assigned to " + name + " (" + c + ") but was scanned outside its region.",
+    vOkRedeemed: "Product activated by its first owner. Lifecycle closed.",
+    vOkDefault: "Genuine. Released by the manufacturer, not yet activated.",
     vOkStatus: "Status: in circulation.",
   },
   de: {
-    title: "GeoCoin Parts — Teile-Verifikation",
-    tagline: "Antifälschungsregister für Autoteile",
-    h1: "Teil prüfen",
-    lead: "Scannen Sie den QR-Code auf der Verpackung oder geben Sie die unit_id ein. Die Prüfung vor dem Kauf ist kostenlos und öffnet die Rubbelschicht nicht; der Teilestatus wird in die GeoCoin-Blockchain verankert.",
+    title: "GeoCoin Parts — Produkt-Verifikation",
+    tagline: "Echtheitsregister für Produkte jeder Art",
+    h1: "Produkt prüfen",
+    lead: "Scannen Sie den QR-Code auf der Verpackung oder geben Sie die unit_id ein. Die Prüfung vor dem Kauf ist kostenlos und öffnet die Rubbelschicht nicht; der Produktstatus wird in die GeoCoin-Blockchain verankert.",
     netChip: "verifikationsknoten",
     checkTitle: "Echtheit prüfen", checkHint: "unit_id · hex64", sampleTry: "Beispieldetail testen:",
     batchItem: "Artikel:", batchIssued: "Gedruckt bei:", batchRecipient: "Übergeben an:",
     unitPh: "unit_id (hex, 64)", btnCheck: "Prüfen", btnDemo: "Demo-Scan",
     statTotal: "Scans gesamt", stat24: "in 24 Std.", statRisk: "Risiko / 100",
-    redeemTitle: "Fahrzeugmontage", redeemHint: "Code unter Rubbelschicht",
-    codePh: "XXXXXX-XXXXXX-XXXXXX-XXXXXX", btnRedeem: "Einlösen (montieren)",
-    redeemNote: "Verpackung nicht vor dem Kauf öffnen. Die Einlösung ist unwiderruflich und wird in der Blockchain fixiert: nach der Montage kann der Code nicht wiederverwendet werden — Label-Klone werden sofort erkannt.",
-    custodyTitle: "Weg des Teils",
+    redeemTitle: "Aktivierung (Code einlösen)", redeemHint: "Code unter Rubbelschicht",
+    codePh: "XXXXXX-XXXXXX-XXXXXX-XXXXXX", btnRedeem: "Einlösen (aktivieren)",
+    redeemNote: "Verpackung nicht vor dem Kauf öffnen. Die Einlösung ist unwiderruflich und wird in der Blockchain fixiert: nach der Aktivierung kann der Code nicht wiederverwendet werden — Label-Klone werden sofort erkannt.",
+    custodyTitle: "Produktweg",
     holderFactory: "Werk (QA-Freigabe)",
     region: (r, lat, lon) => "zulässige Region: " + r + " km von " + lat + ", " + lon,
     factory: "Werk",
@@ -470,28 +470,28 @@ const I18N = {
     alertUnit: "Geben Sie eine unit_id aus secrets.tsv ein",
     vNotFound: "Einheit im Register nicht gefunden. Fälschung oder anderes Netzwerk.",
     vRedeemed: (d) => "ACHTUNG: Dieser Code wurde bereits " + d + " eingelöst! Hohes Fälschungsrisiko (kloniertes Etikett).",
-    vCritical: "KRITISCHE ANOMALIE: Das Teil ist außerhalb der Region des offiziellen Händlers und zeigt Klonierungsmerkmale. Untersuchung und Chargensperre empfohlen.",
-    vGeo: "GEO-ANOMALIE: Ein physisches Teil konnte sich so schnell nicht bewegen. Das Etikett ist wahrscheinlich geklont.",
-    vScanCount: (n) => "Verdächtige Aktivität: Dieser Code wurde " + n + " Mal in 24 Stunden geprüft. Original, nicht montiert — prüfen Sie dennoch die Verpackung.",
-    vMismatch: (name, c) => "Grauimport oder Fälschung. Das Teil ist " + name + " (" + c + ") zugeordnet, wurde aber außerhalb seiner Region gescannt.",
-    vOkRedeemed: "Teil eingelöst und einem Fahrzeug zugeordnet. Lebenszyklus abgeschlossen.",
-    vOkDefault: "Original. Vom Werk ausgeliefert, nie montiert.",
+    vCritical: "KRITISCHE ANOMALIE: Das Produkt ist außerhalb der Region des offiziellen Distributors und zeigt Klonierungsmerkmale. Untersuchung und Chargensperre empfohlen.",
+    vGeo: "GEO-ANOMALIE: Ein physisches Produkt konnte sich so schnell nicht bewegen. Das Etikett ist wahrscheinlich geklont.",
+    vScanCount: (n) => "Verdächtige Aktivität: Dieser Code wurde " + n + " Mal in 24 Stunden geprüft. Original, nicht aktiviert — prüfen Sie dennoch die Verpackung.",
+    vMismatch: (name, c) => "Grauimport oder Fälschung. Das Produkt ist " + name + " (" + c + ") zugeordnet, wurde aber außerhalb seiner Region gescannt.",
+    vOkRedeemed: "Produkt durch den Erstbesitzer aktiviert. Lebenszyklus abgeschlossen.",
+    vOkDefault: "Original. Vom Hersteller ausgeliefert, noch nicht aktiviert.",
     vOkStatus: "Status: im Umlauf.",
   },
   es: {
-    title: "GeoCoin Parts — verificación de pieza",
-    tagline: "Registro antifalsificación de autopartes",
-    h1: "Verificar pieza",
-    lead: "Escanee el QR de la caja o introduzca el unit_id. La verificación previa a la compra es gratuita y no abre la capa de raspar; el estado de la pieza se ancla en la blockchain de GeoCoin.",
+    title: "GeoCoin Parts — verificación de producto",
+    tagline: "Registro de autenticidad para productos de cualquier tipo",
+    h1: "Verificar producto",
+    lead: "Escanee el QR del embalaje o introduzca el unit_id. La verificación previa a la compra es gratuita y no abre la capa de raspar; el estado del producto se ancla en la blockchain de GeoCoin.",
     netChip: "nodo de verificación",
-    checkTitle: "Verificar autenticidad", checkHint: "unit_id · hex64", sampleTry: "Probar una pieza de ejemplo:",
+    checkTitle: "Verificar autenticidad", checkHint: "unit_id · hex64", sampleTry: "Probar un producto de ejemplo:",
     batchItem: "Artículo:", batchIssued: "Impreso en:", batchRecipient: "Entregado a:",
     unitPh: "unit_id (hex, 64)", btnCheck: "Verificar", btnDemo: "Escaneo demo",
     statTotal: "escaneos totales", stat24: "en 24 h", statRisk: "riesgo / 100",
-    redeemTitle: "Instalación en vehículo", redeemHint: "código bajo capa rasparable",
-    codePh: "XXXXXX-XXXXXX-XXXXXX-XXXXXX", btnRedeem: "Canjear (instalar)",
-    redeemNote: "No abra el embalaje antes de comprar. El canje es irreversible y se registra en la blockchain: tras la instalación el código no puede reutilizarse — los clones de etiqueta se detectan al instante.",
-    custodyTitle: "Ruta de la pieza",
+    redeemTitle: "Activación (canjear código)", redeemHint: "código bajo capa rasparable",
+    codePh: "XXXXXX-XXXXXX-XXXXXX-XXXXXX", btnRedeem: "Canjear (activar)",
+    redeemNote: "No abra el embalaje antes de comprar. El canje es irreversible y se registra en la blockchain: tras la activación el código no puede reutilizarse — los clones de etiqueta se detectan al instante.",
+    custodyTitle: "Ruta del producto",
     holderFactory: "Fábrica (liberación QC)",
     region: (r, lat, lon) => "región permitida: " + r + " km desde " + lat + ", " + lon,
     factory: "Fábrica",
@@ -500,28 +500,28 @@ const I18N = {
     alertUnit: "Introduzca un unit_id de secrets.tsv",
     vNotFound: "Unidad no encontrada en el registro. Falsificación u otra red.",
     vRedeemed: (d) => "ATENCIÓN: este código ya fue canjeado " + d + "! Alto riesgo de falsificación (etiqueta clonada).",
-    vCritical: "ANOMALÍA CRÍTICA: la pieza está fuera de la región del distribuidor oficial y muestra signos de clonación. Se recomienda investigación y congelar el lote.",
-    vGeo: "ANOMALÍA GEO: una pieza física no pudo desplazarse tan rápido. Probablemente la etiqueta está clonada.",
-    vScanCount: (n) => "Actividad sospechosa: este código se verificó " + n + " veces en 24 horas. Original, no instalado — revise el embalaje.",
-    vMismatch: (name, c) => "Importación gris o falsificación. La pieza está asignada a " + name + " (" + c + ") pero fue escaneada fuera de su región.",
-    vOkRedeemed: "Pieza canjeada y vinculada a un vehículo. Ciclo de vida cerrado.",
-    vOkDefault: "Original. Emitida por la fábrica, nunca instalada.",
+    vCritical: "ANOMALÍA CRÍTICA: el producto está fuera de la región del distribuidor oficial y muestra signos de clonación. Se recomienda investigación y congelar el lote.",
+    vGeo: "ANOMALÍA GEO: un producto físico no pudo desplazarse tan rápido. Probablemente la etiqueta está clonada.",
+    vScanCount: (n) => "Actividad sospechosa: este código se verificó " + n + " veces en 24 horas. Original, no activado — revise el embalaje.",
+    vMismatch: (name, c) => "Importación gris o falsificación. El producto está asignado a " + name + " (" + c + ") pero fue escaneado fuera de su región.",
+    vOkRedeemed: "Producto activado por su primer propietario. Ciclo de vida cerrado.",
+    vOkDefault: "Original. Emitido por el fabricante, aún sin activar.",
     vOkStatus: "Estado: en circulación.",
   },
   zh: {
-    title: "GeoCoin Parts — 零件验证",
-    tagline: "汽车零件防伪登记系统",
-    h1: "零件验证",
-    lead: "扫描包装盒上的二维码或输入 unit_id。购买前验证免费，且不会刮开刮刮层；零件状态锚定于 GeoCoin 区块链。",
+    title: "GeoCoin Parts — 商品验证",
+    tagline: "适用于各类商品的正品登记系统",
+    h1: "商品验证",
+    lead: "扫描包装上的二维码或输入 unit_id。购买前验证免费，且不会刮开刮刮层；商品状态锚定于 GeoCoin 区块链。",
     netChip: "验证节点",
-    checkTitle: "验证真伪", checkHint: "unit_id · hex64", sampleTry: "试试示例零件：",
+    checkTitle: "验证真伪", checkHint: "unit_id · hex64", sampleTry: "试试示例商品：",
     batchItem: "物品：", batchIssued: "印刷地址：", batchRecipient: "交付至：",
     unitPh: "unit_id（十六进制，64 位）", btnCheck: "验证", btnDemo: "演示扫描",
     statTotal: "累计扫描", stat24: "24 小时内", statRisk: "风险 / 100",
-    redeemTitle: "安装到车辆", redeemHint: "刮刮层下的代码",
-    codePh: "XXXXXX-XXXXXX-XXXXXX-XXXXXX", btnRedeem: "兑换（安装）",
-    redeemNote: "购买前请勿拆开包装。兑换不可逆并记录在区块链上：安装后代码不可重复使用——克隆标签会被立即识别。",
-    custodyTitle: "零件流转",
+    redeemTitle: "激活（兑换代码）", redeemHint: "刮刮层下的代码",
+    codePh: "XXXXXX-XXXXXX-XXXXXX-XXXXXX", btnRedeem: "兑换（激活）",
+    redeemNote: "购买前请勿拆开包装。兑换不可逆并记录在区块链上：激活后代码不可重复使用——克隆标签会被立即识别。",
+    custodyTitle: "商品流转",
     holderFactory: "工厂（质检放行）",
     region: (r, lat, lon) => "允许区域：" + r + " 公里（自 " + lat + ", " + lon + "）",
     factory: "工厂",
@@ -530,12 +530,12 @@ const I18N = {
     alertUnit: "请输入 secrets.tsv 中的 unit_id",
     vNotFound: "登记系统中未找到该单元。疑似伪造或其他网络。",
     vRedeemed: (d) => "警告：该代码已于 " + d + " 兑换！高伪风险（克隆标签）。",
-    vCritical: "严重异常：零件位于官方经销商区域之外，并存在克隆迹象。建议调查并冻结批次。",
-    vGeo: "地理异常：实体零件不可能移动如此之快。标签很可能已被克隆。",
-    vScanCount: (n) => "可疑活动：该代码在 24 小时内被查验 " + n + " 次。正品，尚未安装——但仍请检查包装。",
-    vMismatch: (name, c) => "灰色进口或伪造。零件归属于 " + name + "（" + c + "），但在其区域外被扫描。",
-    vOkRedeemed: "零件已兑换并绑定车辆。生命周期已结束。",
-    vOkDefault: "正品。由工厂发出，从未安装。",
+    vCritical: "严重异常：商品位于官方分销商区域之外，并存在克隆迹象。建议调查并冻结批次。",
+    vGeo: "地理异常：实体商品不可能移动如此之快。标签很可能已被克隆。",
+    vScanCount: (n) => "可疑活动：该代码在 24 小时内被查验 " + n + " 次。正品，尚未激活——但仍请检查包装。",
+    vMismatch: (name, c) => "灰色进口或伪造。商品归属于 " + name + "（" + c + "），但在其区域外被扫描。",
+    vOkRedeemed: "商品已由首位所有者激活。生命周期已结束。",
+    vOkDefault: "正品。由制造商发出，尚未激活。",
     vOkStatus: "状态：流通中。",
   },
 };

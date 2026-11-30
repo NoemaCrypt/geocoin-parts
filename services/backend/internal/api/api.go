@@ -313,7 +313,7 @@ func (s *Server) unitState(id string, now int64) unitState {
 	}
 	st.Status = "issued"
 
-	// custody: путь детали и допустимый регион текущего владельца
+	// custody: путь товара и допустимый регион текущего владельца
 	var zone *chain.DealerZone
 	if s.Custody != nil {
 		var bid [32]byte
@@ -368,15 +368,15 @@ func (s *Server) unitState(id string, now int64) unitState {
 	st.RiskScore, st.Flags = risk.Evaluate(recs, now, zone)
 	switch {
 	case contains(st.Flags, "custody_critical"):
-		st.Message = "КРИТИЧЕСКАЯ АНОМАЛИЯ: деталь вне региона официального дилера и есть признаки клонирования. Рекомендовано расследование и freeze партии."
+		st.Message = "КРИТИЧЕСКАЯ АНОМАЛИЯ: товар вне региона официального дистрибьютора и есть признаки клонирования. Рекомендовано расследование и freeze партии."
 	case contains(st.Flags, "geo_velocity"):
 		st.Message = "ВНИМАНИЕ: сканы из географически невозможных точек. Код, вероятно, клонирован."
 	case contains(st.Flags, "scan_count_red", "scan_count_yellow"):
 		st.Message = "Подозрительная активность: этот код проверяли " + strconv.Itoa(st.Scans24h) + " раз за сутки."
 	case contains(st.Flags, "custody_mismatch"):
-		st.Message = "Серый импорт или подделка: деталь числится за официальным дилером, но отсканирована вне его региона."
+		st.Message = "Серый импорт или подделка: товар числится за официальным дистрибьютором, но отсканирован вне его региона."
 	default:
-		st.Message = "Оригинал. Выпущено заводом, ни разу не устанавливалось."
+		st.Message = "Оригинал. Выпущено производителем, ещё не активирован."
 	}
 	return st
 }
