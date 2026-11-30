@@ -25,10 +25,10 @@ const (
 	LabelH    = 54.0
 	Cols      = 2
 	Rows      = 5
-	MarginX   = 10.0
-	MarginY   = 13.0
+	MarginX   = 12.5
+	MarginY   = 11.5
 	GapX      = 5.0
-	GapY      = 5.0
+	GapY      = 2.5 // 5×54 + 4×2.5 + поля ≤ 297 — иначе нижний ряд уходит за лист
 )
 
 // Label — данные одной этикетки.
@@ -121,7 +121,7 @@ func drawLabelSVG(b *strings.Builder, l Label, x, y float64) {
 	fmt.Fprintf(b, "<text x=\"%.1f\" y=\"%.1f\" font-size=\"2.2\" font-family=\"monospace\" fill=\"#555\">batch %s</text>", x+3, y+18, svgEsc(l.BatchName))
 
 	// открытый QR (unit_id), слева
-	drawQRSVG(b, l.UnitID, x+3, y+20.5, 30)
+	drawQRSVG(b, l.UnitID, x+3, y+20.5, 28)
 
 	// подпись под открытым QR
 	fmt.Fprintf(b, "<text x=\"%.1f\" y=\"%.1f\" font-size=\"2.3\" font-family=\"sans-serif\" fill=\"#000\">PUBLIC · verify on geocoin.parts</text>", x+3, y+53)
@@ -138,6 +138,8 @@ func drawLabelSVG(b *strings.Builder, l Label, x, y float64) {
 }
 
 // drawQRSVG рисует матрицу QR чёрными квадратами (мм координаты).
+// drawQRSVG рисует QR в фирменном стиле: тихая зона с золотой рамкой,
+// круглые модули-точки, скруглённые глазки-искатели.
 func drawQRSVG(b *strings.Builder, data string, x, y, size float64) {
 	qr, err := encodeQR(data)
 	if err != nil {
@@ -146,14 +148,36 @@ func drawQRSVG(b *strings.Builder, data string, x, y, size float64) {
 	bd := qr.Bounds()
 	n := bd.Dx() // квадрат
 	step := size / float64(n)
+
+	// тихая зона: тонкая золотая рамка
+	pad := 1.2
+	fmt.Fprintf(b, "<rect x=\"%.2f\" y=\"%.2f\" width=\"%.2f\" height=\"%.2f\" rx=\"1.2\" fill=\"none\" stroke=\"#d6a84f\" stroke-width=\"0.35\"/>",
+		x-pad, y-pad, size+2*pad, size+2*pad)
+
 	fmt.Fprintf(b, "<g fill=\"#000\">")
 	for j := 0; j < bd.Dy(); j++ {
 		for i := 0; i < bd.Dx(); i++ {
-			if qr.At(i, j) {
-				fmt.Fprintf(b, "<rect x=\"%.2f\" y=\"%.2f\" width=\"%.2f\" height=\"%.2f\"/>",
-					x+float64(i)*step, y+float64(j)*step, step+0.02, step+0.02)
+			if !qr.At(i, j) || inFinder(i, j, n) {
+				continue
 			}
+			fmt.Fprintf(b, "<circle cx=\"%.2f\" cy=\"%.2f\" r=\"%.2f\"/>",
+				x+(float64(i)+0.5)*step, y+(float64(j)+0.5)*step, step*0.46)
 		}
+	}
+	b.WriteString("</g>")
+
+	// глазки: скруглённое кольцо + точка в центре
+	fmt.Fprintf(b, "<g stroke=\"#000\" fill=\"none\">")
+	for _, f := range [][2]int{{0, 0}, {n - 7, 0}, {0, n - 7}} {
+		fx, fy := x+float64(f[0])*step, y+float64(f[1])*step
+		fmt.Fprintf(b, "<rect x=\"%.2f\" y=\"%.2f\" width=\"%.2f\" height=\"%.2f\" rx=\"%.2f\" stroke-width=\"%.2f\"/>",
+			fx+step*0.5, fy+step*0.5, step*6, step*6, step*1.4, step*1.0)
+	}
+	b.WriteString("</g><g fill=\"#000\">")
+	for _, f := range [][2]int{{0, 0}, {n - 7, 0}, {0, n - 7}} {
+		fx, fy := x+float64(f[0])*step, y+float64(f[1])*step
+		fmt.Fprintf(b, "<circle cx=\"%.2f\" cy=\"%.2f\" r=\"%.2f\"/>",
+			fx+step*3.5, fy+step*3.5, step*1.4)
 	}
 	b.WriteString("</g>")
 }
@@ -185,9 +209,9 @@ func svgEsc(s string) string {
 func PDFSheet(p *pdfWriter, labels []Label, sheetIdx int) {
 	p.AddPage(func(c *content) {
 		issTo := issuedTo(labels)
-		sheetTitle := fmt.Sprintf("GeoCoin Parts · %s · sheet %d", ascii(labels[0].BatchName), sheetIdx)
+		sheetTitle := fmt.Sprintf("GeoCoin Parts - %s - sheet %d", ascii(labels[0].BatchName), sheetIdx)
 		if issTo != "" {
-			sheetTitle += " · " + ascii(issTo)
+			sheetTitle += " - " + ascii(issTo)
 		}
 		c.Font("F1", 7).SetGray(0.5).Text(6, A4H-6, sheetTitle).SetGray(0)
 		for i, l := range labels {
@@ -197,6 +221,9 @@ func PDFSheet(p *pdfWriter, labels []Label, sheetIdx int) {
 	})
 }
 
+// drawLabelPDF — мм-арифметика БЕЗ mm() в офсетах: Text/Rect сами конвертируют
+// мм→pt; офсет в мм. Двойное преобразование (top-mm(6)) раньше растягивало
+// содержимое в 2.83 раза — причина «кривых» листов.
 func drawLabelPDF(c *content, l Label, x, y float64) {
 	// координаты PDF — снизу вверх; y здесь "верх этикетки" в мм от низа листа
 	top := y
@@ -206,27 +233,38 @@ func drawLabelPDF(c *content, l Label, x, y float64) {
 	if l.Item != "" {
 		title = "GeoCoin Parts - " + ascii(l.Item)
 	}
-	c.Font("F2", 9.6).Text(x+mm(3), top-mm(6), title)
-	c.Font("F1", 7.4).Text(x+mm(3), top-mm(10.5), "Scan the outer QR to verify before installation")
-	c.Font("F3", 7.4).Text(x+mm(3), top-mm(14.5), "unit "+l.Serial+"...")
-	c.Font("F3", 6.2).SetGray(0.4).Text(x+mm(3), top-mm(18), "batch "+ascii(l.BatchName)).SetGray(0)
+	c.Font("F2", 9.6).Text(x+3, top-6, title)
+	c.Font("F1", 7.4).Text(x+3, top-10.5, "Scan the outer QR to verify before installation")
+	c.Font("F3", 7.4).Text(x+3, top-14.5, "unit "+l.Serial+"...")
+	c.Font("F3", 6.2).SetGray(0.4).Text(x+3, top-18, "batch "+ascii(l.BatchName)).SetGray(0)
 
-	// открытый QR
-	drawQRPDF(c, l.UnitID, x+mm(3), top-mm(20.5)-mm(30), mm(30))
-	c.Font("F1", 6.5).Text(x+mm(3), top-mm(52.5), "PUBLIC · verify")
+	// открытый QR (мм-координаты)
+	drawQRPDF(c, l.UnitID, x+3, top-20.5-28, 28)
+	drawQRFramePDF(c, x+3, top-20.5-28, 28, 1.4, 0.35)
+	c.Font("F1", 6.5).Text(x+3, top-52.5, "PUBLIC - verify")
 
 	// скретч-зона
-	sx, sw, sh := x+mm(36), mm(LabelW-36-3), mm(32)
-	c.DashedRect(sx, top-mm(20.5)-sh, sw, sh)
-	c.Font("F2", 6.8).Text(sx+mm(2), top-mm(25.5), "INSTALL CODE - under scratch")
-	drawQRPDF(c, strings.ReplaceAll(l.ClaimCode, "-", ""), sx+mm(2), top-mm(27)-mm(15.5), mm(15.5))
-	c.Font("F3", 7.1).Text(sx+mm(2), top-mm(47), l.ClaimCode)
-	c.Font("F1", 5.4).SetGray(0.4).Text(sx+mm(2), top-mm(50.2), "or type the code, groups of 6, no 0/O/1/I/l").SetGray(0)
+	sx, sw, sh := x+36, LabelW-36-3, 32.0
+	c.DashedRect(sx, top-20.5-sh, sw, sh)
+	c.Font("F2", 6.8).Text(sx+2, top-25.5, "INSTALL CODE - under scratch")
+	drawQRPDF(c, strings.ReplaceAll(l.ClaimCode, "-", ""), sx+2, top-27-15.5, 15.5)
+	drawQRFramePDF(c, sx+2, top-27-15.5, 15.5, 1.2, 0.35)
+	c.Font("F3", 7.1).Text(sx+2, top-47, l.ClaimCode)
+	c.Font("F1", 5.4).SetGray(0.4).Text(sx+2, top-50.2, "or type the code, groups of 6, no 0/O/1/I/l").SetGray(0)
 
-	c.Font("F3", 5.7).SetGray(0.4).Text(x+mm(3), top-mm(2.2), "geo:claim?u="+l.UnitID[:24]).SetGray(0)
+	c.Font("F3", 5.7).SetGray(0.4).Text(x+3, top-2.2, "geo:claim?u="+l.UnitID[:24]).SetGray(0)
 }
 
-// drawQRPDF рисует QR в PDF-координатах: (px,py) — нижний левый угол, size в pt.
+// drawQRFramePDF — тонкая золотая рамка-тихая зона вокруг QR (в печати станет светло-серым).
+func drawQRFramePDF(c *content, px, py, size, pad, w float64) {
+	c.SetGray(0.62)
+	c.Rect(px-pad, py-pad, size+2*pad, size+2*pad, false)
+	c.Rect(px-pad+w, py-pad+w, size+2*pad-2*w, size+2*pad-2*w, false)
+	c.SetGray(0)
+}
+
+// drawQRPDF рисует QR в мм-координатах: (px,py) — нижний левый угол, size в мм.
+// Стиль: круглые модули-точки, глазки-искатели квадратами (надёжное распознавание).
 func drawQRPDF(c *content, data string, px, py, size float64) {
 	qr, err := encodeQR(data)
 	if err != nil {
@@ -235,13 +273,40 @@ func drawQRPDF(c *content, data string, px, py, size float64) {
 	bd := qr.Bounds()
 	n := bd.Dx()
 	step := size / float64(n)
+	c.SetGray(0)
 	for j := 0; j < bd.Dy(); j++ {
 		for i := 0; i < bd.Dx(); i++ {
-			if qr.At(i, j) {
-				c.Rect(px+float64(i)*step, py+size-float64(j+1)*step, step, step, true)
+			if !qr.At(i, j) {
+				continue
 			}
+			// глазки-искатели: три квадрата 7×7 (углы), рисуем кольцом
+			if inFinder(i, j, n) {
+				continue // рисуются ниже
+			}
+			c.Circle(px+(float64(i)+0.5)*step, py+(float64(n-1-j)+0.5)*step, step*0.46)
 		}
 	}
+	// глазки: три искателя (лево-верх, право-верх, лево-низ);
+	// правый нижний угол — НЕ искатель (там alignment), не трогаем
+	for _, f := range [][2]int{{0, 0}, {n - 7, 0}, {0, n - 7}} {
+		drawFinderPDF(c, px, py, f[0], f[1], n, step)
+	}
+}
+
+// inFinder — принадлежит ли модуль одному из трёх искателей 7×7.
+func inFinder(i, j, n int) bool {
+	return (i < 7 && j < 7) || (i >= n-7 && j < 7) || (i < 7 && j >= n-7)
+}
+
+func drawFinderPDF(c *content, px, py float64, fx, fy, n int, step float64) {
+	// (fx,fy) — верхний левый угол глазка в модульных координатах
+	x := px + float64(fx)*step
+	top := py + float64(n-fy)*step // верх глазка (мм от низа)
+	c.Rect(x, top-7*step, 7*step, 7*step, true)                 // внешний квадрат
+	c.SetGray(1)
+	c.Rect(x+step, top-6*step, 5*step, 5*step, true)             // белое кольцо
+	c.SetGray(0)
+	c.Rect(x+2*step, top-5*step, 3*step, 3*step, true)           // центр
 }
 
 // encodeQR — QR level M, максимально «грубая» версия для надёжности печати.

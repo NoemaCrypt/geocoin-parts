@@ -97,6 +97,17 @@ type content struct {
 	dash     string
 	curFont  string
 	curSize  float64
+	curGray  float64
+	hasGray  bool
+}
+
+// ensureColor — оператор цвета обязателен: без "g/G" PDF рисует всё чёрным
+// (раньше «белые» квадраты глазков QR рисовались чёрным — QR не читался).
+func (c *content) ensureColor() {
+	if !c.hasGray || c.curGray != c.gray {
+		fmt.Fprintf(&c.buf, "%.3f g %.3f G\n", c.gray, c.gray)
+		c.curGray, c.hasGray = c.gray, true
+	}
 }
 
 func (c *content) Font(name string, size float64) *content {
@@ -111,8 +122,10 @@ func (c *content) SetGray(v float64) *content {
 
 // Text — ASCII текст; (x,y) — мм от левого НИЖНЕГО угла (базовая линия).
 func (c *content) Text(xmm, ymm float64, s string) *content {
+	c.ensureColor()
 	if c.curFont != c.font || c.curSize != c.size {
-		fmt.Fprintf(&c.buf, "BT /%s %.2f Tf ET\n", c.font, mm(c.size))
+		// размер шрифта в Tf — ПУНКТЫ (не мм)
+		fmt.Fprintf(&c.buf, "BT /%s %.2f Tf ET\n", c.font, c.size)
 		c.curFont, c.curSize = c.font, c.size
 	}
 	escaped := strings.ReplaceAll(s, "\\", "\\\\")
@@ -124,6 +137,7 @@ func (c *content) Text(xmm, ymm float64, s string) *content {
 
 // Rect — прямоугольник (мм от нижнего угла); fill=true — залить чёрным.
 func (c *content) Rect(xmm, ymm, wmm, hmm float64, fill bool) *content {
+	c.ensureColor()
 	if fill {
 		fmt.Fprintf(&c.buf, "%.3f %.3f %.3f %.3f re f\n", mm(xmm), mm(ymm), mm(wmm), mm(hmm))
 	} else {
@@ -134,7 +148,26 @@ func (c *content) Rect(xmm, ymm, wmm, hmm float64, fill bool) *content {
 
 // DashedRect — пунктирная рамка (скретч-зона).
 func (c *content) DashedRect(xmm, ymm, wmm, hmm float64) *content {
+	c.ensureColor()
 	fmt.Fprintf(&c.buf, "[2 1.4] 0 d\n%.3f %.3f %.3f %.3f re S\n[] 0 d\n", mm(xmm), mm(ymm), mm(wmm), mm(hmm))
+	return c
+}
+
+// Circle — заполненный круг (мм, центр + радиус) через 4 кривые Безье.
+func (c *content) Circle(xmm, ymm, rmm float64) *content {
+	c.ensureColor()
+	x, y, r := mm(xmm), mm(ymm), mm(rmm)
+	k := 0.5522847498 * r
+	fmt.Fprintf(&c.buf, "%.3f %.3f m "+
+		"%.3f %.3f %.3f %.3f %.3f %.3f c "+
+		"%.3f %.3f %.3f %.3f %.3f %.3f c "+
+		"%.3f %.3f %.3f %.3f %.3f %.3f c "+
+		"%.3f %.3f %.3f %.3f %.3f %.3f c f\n",
+		x-r, y,
+		x-r, y+k, x-k, y+r, x, y+r,
+		x+k, y+r, x+r, y+k, x+r, y,
+		x+r, y-k, x+k, y-r, x, y-r,
+		x-k, y-r, x-r, y-k, x-r, y)
 	return c
 }
 
