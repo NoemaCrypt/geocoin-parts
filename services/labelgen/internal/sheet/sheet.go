@@ -124,7 +124,7 @@ func drawLabelSVG(b *strings.Builder, l Label, x, y float64) {
 	drawQRSVG(b, l.UnitID, x+3, y+20.5, 28)
 
 	// подпись под открытым QR
-	fmt.Fprintf(b, "<text x=\"%.1f\" y=\"%.1f\" font-size=\"2.3\" font-family=\"sans-serif\" fill=\"#000\">PUBLIC · verify on geocoin.parts</text>", x+3, y+53)
+	fmt.Fprintf(b, "<text x=\"%.1f\" y=\"%.1f\" font-size=\"2.3\" font-family=\"sans-serif\" fill=\"#000\">PUBLIC · verify on geocoin.network</text>", x+3, y+53)
 
 	// скретч-зона (справа)
 	sx, sy, sw, sh := x+36, y+20.5, LabelW-36-3, 32.0

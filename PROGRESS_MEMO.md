@@ -119,7 +119,7 @@ mainnet.
   любой плотности), постраничные SVG, preview.html и print-manifest.csv
   (лист/позиция ↔ unit ↔ код, 0600, уничтожается после печати).
 - На этикетке: шапка (бренд/партия/публичный серийник), открытый QR с URL
-  проверки (`-public-url`, по умолчанию https://check.geocoin.parts/u/{unit}),
+  проверки (`-public-url`, по умолчанию https://check.geocoin.network/u/{unit}),
   скретч-зона (пунктирная рамка) с QR инсталляционного кода и текстовым
   дублем Base58 по 6 символов, подпись «PUBLIC · verify».
 - Манифест включает batch_root — лист привязан к партии на-chain.
@@ -143,7 +143,7 @@ mainnet.
 
 1. **Пилотная типография**: выдать labelgen на реальный тираж (рулонная печать,
    скретч-лента), согласовать домен проверки и заменить
-   `https://check.geocoin.parts/u/{unit}` на боевой URL.
+   `https://check.geocoin.network/u/{unit}` на боевой URL.
 2. **Кошелёк кассира / мобильное приложение (Android, фаза 2)**: скан QR
    покупателем и кассиром, погашение с подписью устройства, оффлайн-очередь.
 3. **Freeze-кворум**: реакция на `custody_critical` — приостановка проверки
@@ -209,7 +209,7 @@ mainnet.
   `31.57.17.207` в набор `seed` (DNS only) — чтобы ноду находили как пир;
   (2) создать A `check` → `31.57.17.207` (DNS only) — привязка чекера.
   После — certbot (HTTPS) и правка `-public-url` чекера на боевой URL
-  (placeholder `https://check.geocoin.parts/u/{unit}` до согласования домена).
+  (placeholder `https://check.geocoin.network/u/{unit}` до согласования домена).
 
 ## Пересборка Go-бинарников batch-studio
 

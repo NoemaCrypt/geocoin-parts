@@ -28,7 +28,7 @@ func main() {
 	batchDir := flag.String("batch", "provisioning-out/batch", "каталог батча (batch.json + secrets.tsv)")
 	outDir := flag.String("out", "provisioning-out/labels", "каталог вывода")
 	limit := flag.Int("limit", 0, "ограничить число этикеток (0 = весь батч)")
-	urlTmpl := flag.String("public-url", "https://check.geocoin.parts/u/{unit}", "шаблон URL для внешнего QR; {unit} = unit_id")
+	urlTmpl := flag.String("public-url", "https://check.geocoin.network/u/{unit}", "шаблон URL для внешнего QR; {unit} = unit_id")
 	flag.Parse()
 
 	raw, err := os.ReadFile(filepath.Join(*batchDir, "batch.json"))

@@ -8,12 +8,12 @@
 - **Шапка**: бренд, «Scan the outer QR to verify before installation»,
   публичный серийник (`unit <первые 16 hex>…`), метка партии.
 - **Открытый QR** (слева, 28 мм): кодирует URL страницы проверки
-  (`-public-url`, по умолчанию `https://check.geocoin.parts/u/{unit}`).
+  (`-public-url`, по умолчанию `https://check.geocoin.network/u/{unit}`).
   Печатается на упаковке открыто — любой может проверить подлинность до покупки.
 - **СКРЕТЧ-ЗОНА** (справа, пунктирная рамка): QR инсталляционного кода
   (claim_code без дефисов) + текстовый дубль Base58 группами по 6.
   При печати тиража зона закрывается скретч-наклейкой (рулонная пломба).
-- **Подпись** `PUBLIC · verify on geocoin.parts` под открытым QR.
+- **Подпись** `PUBLIC · verify on geocoin.network` под открытым QR.
 
 Текст только ASCII (шрифты base-14 Helvetica/Courier в PDF не требуют
 встраивания), модули QR рисуются векторно — печать любой плотности.
@@ -26,7 +26,7 @@ go run ./cmd/labelgen \
   -batch ../../provisioning-out/batch-0001 \
   -out   ../../provisioning-out/labels-batch-0001 \
   -limit 24 \
-  -public-url 'https://check.geocoin.parts/u/{unit}'
+  -public-url 'https://check.geocoin.network/u/{unit}'
 ```
 
 Выход в `-out`:
