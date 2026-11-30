@@ -33,11 +33,28 @@ const (
 
 // Label — данные одной этикетки.
 type Label struct {
-	UnitID    string // hex64
-	ClaimCode string // XXXXXX-XXXXXX-XXXXXX-XXXXXX
-	BatchName string
-	Serial    string // короткий публичный серийник (первые 16 hex)
-	PublicURL string // что кодирует внешний QR (страница проверки)
+	UnitID           string // hex64
+	ClaimCode        string // XXXXXX-XXXXXX-XXXXXX-XXXXXX
+	BatchName        string
+	Serial           string // короткий публичный серийник (первые 16 hex)
+	PublicURL        string // что кодирует внешний QR (страница проверки)
+	Item             string // наименование имущества (детали)
+	IssueAddress     string // адрес выпуска (типография)
+	RecipientName    string // кому передана партия: наименование
+	RecipientAddress string // кому передана партия: адрес
+}
+
+// issuedTo — строка «выпущено: адрес · передано: наименование, адрес» для шапки листа.
+func issuedTo(labels []Label) string {
+	l := labels[0]
+	var parts []string
+	if l.IssueAddress != "" {
+		parts = append(parts, "issued: "+l.IssueAddress)
+	}
+	if l.RecipientName != "" || l.RecipientAddress != "" {
+		parts = append(parts, "to: "+strings.TrimSpace(l.RecipientName+", "+l.RecipientAddress))
+	}
+	return strings.Join(parts, " · ")
 }
 
 // SheetsCount — сколько листов A4 нужно для n этикеток.
@@ -73,8 +90,13 @@ func SVGSheet(labels []Label, sheetIdx int) string {
 	fmt.Fprintf(&b, "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"%.1fmm\" height=\"%.1fmm\" viewBox=\"0 0 %.1f %.1f\">",
 		A4W, A4H, A4W, A4H)
 	fmt.Fprintf(&b, "<rect width=\"%.1f\" height=\"%.1f\" fill=\"white\"/>", A4W, A4H)
-	fmt.Fprintf(&b, "<text x=\"%.1f\" y=\"%.1f\" font-size=\"3.2\" fill=\"#888\" font-family=\"monospace\">GeoCoin Parts · %s · sheet %d</text>",
-		6.0, 6.5, svgEsc(labels[0].BatchName), sheetIdx)
+	issTo := issuedTo(labels)
+	sheetTitle := "GeoCoin Parts · " + svgEsc(labels[0].BatchName) + " · sheet " + fmt.Sprint(sheetIdx)
+	if issTo != "" {
+		sheetTitle += " · " + svgEsc(issTo)
+	}
+	fmt.Fprintf(&b, "<text x=\"%.1f\" y=\"%.1f\" font-size=\"3.2\" fill=\"#888\" font-family=\"monospace\">%s</text>",
+		6.0, 6.5, sheetTitle)
 
 	for i, l := range labels {
 		x, y := gridPosSVG(i)
@@ -89,7 +111,11 @@ func drawLabelSVG(b *strings.Builder, l Label, x, y float64) {
 	fmt.Fprintf(b, "<rect x=\"%.1f\" y=\"%.1f\" width=\"%.1f\" height=\"%.1f\" fill=\"none\" stroke=\"#000\" stroke-width=\"0.3\"/>", x, y, LabelW, LabelH)
 
 	// шапка
-	fmt.Fprintf(b, "<text x=\"%.1f\" y=\"%.1f\" font-size=\"3.4\" font-weight=\"bold\" font-family=\"sans-serif\" fill=\"#000\">GeoCoin Parts — original part</text>", x+3, y+6)
+	title := "GeoCoin Parts — original part"
+	if l.Item != "" {
+		title = "GeoCoin Parts — " + svgEsc(l.Item)
+	}
+	fmt.Fprintf(b, "<text x=\"%.1f\" y=\"%.1f\" font-size=\"3.4\" font-weight=\"bold\" font-family=\"sans-serif\" fill=\"#000\">%s</text>", x+3, y+6, title)
 	fmt.Fprintf(b, "<text x=\"%.1f\" y=\"%.1f\" font-size=\"2.6\" font-family=\"sans-serif\" fill=\"#000\">Scan the outer QR to verify before installation</text>", x+3, y+10.5)
 	fmt.Fprintf(b, "<text x=\"%.1f\" y=\"%.1f\" font-size=\"2.6\" font-family=\"monospace\" fill=\"#000\">unit %s…</text>", x+3, y+14.5, l.Serial)
 	fmt.Fprintf(b, "<text x=\"%.1f\" y=\"%.1f\" font-size=\"2.2\" font-family=\"monospace\" fill=\"#555\">batch %s</text>", x+3, y+18, svgEsc(l.BatchName))
@@ -158,7 +184,12 @@ func svgEsc(s string) string {
 // PDFSheet добавляет лист в документ pdfWriter.
 func PDFSheet(p *pdfWriter, labels []Label, sheetIdx int) {
 	p.AddPage(func(c *content) {
-		c.Font("F1", 7).SetGray(0.5).Text(6, A4H-6, fmt.Sprintf("GeoCoin Parts · %s · sheet %d", ascii(labels[0].BatchName), sheetIdx)).SetGray(0)
+		issTo := issuedTo(labels)
+		sheetTitle := fmt.Sprintf("GeoCoin Parts · %s · sheet %d", ascii(labels[0].BatchName), sheetIdx)
+		if issTo != "" {
+			sheetTitle += " · " + ascii(issTo)
+		}
+		c.Font("F1", 7).SetGray(0.5).Text(6, A4H-6, sheetTitle).SetGray(0)
 		for i, l := range labels {
 			x, y := gridPosPDF(i)
 			drawLabelPDF(c, l, x, y)
@@ -171,7 +202,11 @@ func drawLabelPDF(c *content, l Label, x, y float64) {
 	top := y
 	c.Rect(x, top-LabelH, LabelW, LabelH, false) // рамка
 
-	c.Font("F2", 9.6).Text(x+mm(3), top-mm(6), "GeoCoin Parts - original part")
+	title := "GeoCoin Parts - original part"
+	if l.Item != "" {
+		title = "GeoCoin Parts - " + ascii(l.Item)
+	}
+	c.Font("F2", 9.6).Text(x+mm(3), top-mm(6), title)
 	c.Font("F1", 7.4).Text(x+mm(3), top-mm(10.5), "Scan the outer QR to verify before installation")
 	c.Font("F3", 7.4).Text(x+mm(3), top-mm(14.5), "unit "+l.Serial+"...")
 	c.Font("F3", 6.2).SetGray(0.4).Text(x+mm(3), top-mm(18), "batch "+ascii(l.BatchName)).SetGray(0)

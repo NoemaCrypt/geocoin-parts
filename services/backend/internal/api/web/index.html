@@ -131,7 +131,6 @@
     position: absolute; color: var(--muted-soft); font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.18em;
   }
   .coordinate--north { top: 26px; left: 50%; transform: translateX(-50%); }
-  .coordinate--west { top: 50%; left: 28px; }
   .coordinate--east { top: 50%; right: 28px; }
   .hero__shell { width: min(680px, 100%); margin-inline: auto; position: relative; }
   .hero .tagline {
@@ -164,6 +163,8 @@
   .field::placeholder { color: var(--muted-soft); }
 
   .actions { display: flex; gap: 12px; margin-bottom: 16px; }
+  .sample-row { display: flex; align-items: center; gap: 8px; margin: -4px 0 12px; color: var(--muted-soft); font-size: 12px; }
+  .sample-chip { border: 1px solid var(--border); background: var(--field); color: var(--gold-bright); font-family: var(--font-mono); font-size: 12px; padding: 4px 10px; cursor: pointer; }
   .action-link {
     position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 10px; flex: 1;
     min-height: 48px; padding: 11px 20px; border: 1px solid var(--border); background: var(--field);
@@ -255,7 +256,7 @@
   .site-footer p { margin: 0; color: var(--muted-soft); font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.1em; text-transform: uppercase; }
 
   @media (max-width: 640px) {
-    .coordinate--west, .coordinate--east { display: none; }
+    .coordinate--east { display: none; }
     .net-chip { display: none; }
     .actions { flex-direction: column; }
     .stats { gap: 8px; }
@@ -306,7 +307,6 @@
     </svg>
   </div>
   <span class="coordinate coordinate--north" aria-hidden="true">N 53° 54′</span>
-  <span class="coordinate coordinate--west" aria-hidden="true">27° 33′</span>
   <span class="coordinate coordinate--east" aria-hidden="true">E 27° 33′</span>
   <div class="hero__shell">
     <p class="tagline"><svg viewBox="0 0 24 24" style="width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:1.6"><path d="M12 3 4 6v6c0 4.4 3.2 7.6 8 9 4.8-1.4 8-4.6 8-9V6l-8-3Z" stroke-linejoin="round"/></svg><span data-i18n="tagline">Антиконтрафактный реестр автозапчастей</span></p>
@@ -324,6 +324,10 @@
       <span class="hint" data-i18n="checkHint">unit_id · hex64</span>
     </div>
     <input id="unit" class="field" placeholder="unit_id (hex, 64)" data-i18n-ph="unitPh" spellcheck="false">
+    <div class="sample-row">
+      <span data-i18n="sampleTry">Попробуйте пример детали:</span>
+      <button class="sample-chip" id="sampleChip" onclick="useSample()" title="bc7bba35bad20f0d2b60addbf0752e4919b6c4ede19bcebed9dab66c81408ea6">bc7bba35…408ea6</button>
+    </div>
     <div class="actions">
       <button class="action-link action-link--primary" id="btnCheck" onclick="check()">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 13 4 4L19 7"/></svg>
@@ -390,7 +394,7 @@ const I18N = {
     h1: "Проверка детали",
     lead: "Сканируйте QR на коробке или введите unit_id. Проверка до покупки бесплатна и не вскрывает скретч-слой; статус детали якорится в блокчейн GeoCoin.",
     netChip: "узел проверки",
-    checkTitle: "Проверить подлинность", checkHint: "unit_id · hex64",
+    checkTitle: "Проверить подлинность", checkHint: "unit_id · hex64", sampleTry: "Попробуйте пример детали:",
     unitPh: "unit_id (hex, 64)", btnCheck: "Проверить", btnDemo: "Демо-скан",
     statTotal: "сканов всего", stat24: "за 24 ч", statRisk: "риск / 100",
     redeemTitle: "Установка на автомобиль", redeemHint: "код под скретчем",
@@ -419,7 +423,7 @@ const I18N = {
     h1: "Verify a part",
     lead: "Scan the QR on the box or enter the unit_id. Pre-purchase verification is free and never opens the scratch layer; the part status is anchored to the GeoCoin blockchain.",
     netChip: "verification node",
-    checkTitle: "Verify authenticity", checkHint: "unit_id · hex64",
+    checkTitle: "Verify authenticity", checkHint: "unit_id · hex64", sampleTry: "Try a sample part:",
     unitPh: "unit_id (hex, 64)", btnCheck: "Verify", btnDemo: "Demo scan",
     statTotal: "scans total", stat24: "in 24 h", statRisk: "risk / 100",
     redeemTitle: "Install on vehicle", redeemHint: "code under scratch",
@@ -448,7 +452,7 @@ const I18N = {
     h1: "Teil prüfen",
     lead: "Scannen Sie den QR-Code auf der Verpackung oder geben Sie die unit_id ein. Die Prüfung vor dem Kauf ist kostenlos und öffnet die Rubbelschicht nicht; der Teilestatus wird in die GeoCoin-Blockchain verankert.",
     netChip: "verifikationsknoten",
-    checkTitle: "Echtheit prüfen", checkHint: "unit_id · hex64",
+    checkTitle: "Echtheit prüfen", checkHint: "unit_id · hex64", sampleTry: "Beispieldetail testen:",
     unitPh: "unit_id (hex, 64)", btnCheck: "Prüfen", btnDemo: "Demo-Scan",
     statTotal: "Scans gesamt", stat24: "in 24 Std.", statRisk: "Risiko / 100",
     redeemTitle: "Fahrzeugmontage", redeemHint: "Code unter Rubbelschicht",
@@ -477,7 +481,7 @@ const I18N = {
     h1: "Verificar pieza",
     lead: "Escanee el QR de la caja o introduzca el unit_id. La verificación previa a la compra es gratuita y no abre la capa de raspar; el estado de la pieza se ancla en la blockchain de GeoCoin.",
     netChip: "nodo de verificación",
-    checkTitle: "Verificar autenticidad", checkHint: "unit_id · hex64",
+    checkTitle: "Verificar autenticidad", checkHint: "unit_id · hex64", sampleTry: "Probar una pieza de ejemplo:",
     unitPh: "unit_id (hex, 64)", btnCheck: "Verificar", btnDemo: "Escaneo demo",
     statTotal: "escaneos totales", stat24: "en 24 h", statRisk: "riesgo / 100",
     redeemTitle: "Instalación en vehículo", redeemHint: "código bajo capa rasparable",
@@ -506,7 +510,7 @@ const I18N = {
     h1: "零件验证",
     lead: "扫描包装盒上的二维码或输入 unit_id。购买前验证免费，且不会刮开刮刮层；零件状态锚定于 GeoCoin 区块链。",
     netChip: "验证节点",
-    checkTitle: "验证真伪", checkHint: "unit_id · hex64",
+    checkTitle: "验证真伪", checkHint: "unit_id · hex64", sampleTry: "试试示例零件：",
     unitPh: "unit_id（十六进制，64 位）", btnCheck: "验证", btnDemo: "演示扫描",
     statTotal: "累计扫描", stat24: "24 小时内", statRisk: "风险 / 100",
     redeemTitle: "安装到车辆", redeemHint: "刮刮层下的代码",
@@ -588,6 +592,11 @@ let last = null;
 async function post(path, body) {
   const r = await fetch(path, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
   return {status: r.status, body: await r.json()};
+}
+
+async function useSample() {
+  document.getElementById('unit').value = 'bc7bba35bad20f0d2b60addbf0752e4919b6c4ede19bcebed9dab66c81408ea6';
+  await check();
 }
 
 async function check() {

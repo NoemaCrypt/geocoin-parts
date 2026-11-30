@@ -18,6 +18,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"log"
@@ -37,6 +38,10 @@ func main() {
 	n := flag.Int("n", 1000, "число единиц в батче")
 	out := flag.String("out", "provisioning-out/batch", "каталог вывода")
 	label := flag.String("label", "batch-0001", "метка партии (Porsche пилот: артикул/завод)")
+	item := flag.String("item", "", "наименование имущества (детали) — на этикетки")
+	issueAddress := flag.String("issue-address", "", "адрес выпуска (типография/завод, где печатаются этикетки)")
+	recipient := flag.String("recipient", "", "кому передаётся партия: наименование")
+	recipientAddress := flag.String("recipient-address", "", "кому передаётся партия: адрес")
 	flag.Parse()
 	if *n <= 0 {
 		log.Fatal("-n должно быть положительным")
@@ -61,19 +66,39 @@ func main() {
 	_ = os.Remove(leavesPath) // промежуточный уровень более не нужен
 
 	batchID := sha256.Sum256(append([]byte("geocoin:parts:batch:v1"), []byte(*label)...))
-	batchJSON := fmt.Sprintf(`{
-  "schema_id": "com.geocoin.parts.unit",
-  "schema_version": 1,
-  "batch_id": %q,
-  "label": %q,
-  "units": %d,
-  "batch_root": %q,
-  "leaf_domain": "geocoin:parts:leaf:v1",
-  "node_domain": "geocoin:parts:node:v1"
-}
-`, hex.EncodeToString(batchID[:]), *label, *n, merkle.RootHex(root))
+	batchJSON, err := json.MarshalIndent(struct {
+		SchemaID         string `json:"schema_id"`
+		SchemaVersion    int    `json:"schema_version"`
+		BatchID          string `json:"batch_id"`
+		Label            string `json:"label"`
+		Units            int    `json:"units"`
+		BatchRoot        string `json:"batch_root"`
+		LeafDomain       string `json:"leaf_domain"`
+		NodeDomain       string `json:"node_domain"`
+		Item             string `json:"item,omitempty"`
+		IssueAddress     string `json:"issue_address,omitempty"`
+		RecipientName    string `json:"recipient_name,omitempty"`
+		RecipientAddress string `json:"recipient_address,omitempty"`
+	}{
+		SchemaID:         "com.geocoin.parts.unit",
+		SchemaVersion:    1,
+		BatchID:          hex.EncodeToString(batchID[:]),
+		Label:            *label,
+		Units:            *n,
+		BatchRoot:        merkle.RootHex(root),
+		LeafDomain:       "geocoin:parts:leaf:v1",
+		NodeDomain:       "geocoin:parts:node:v1",
+		Item:             strings.TrimSpace(*item),
+		IssueAddress:     strings.TrimSpace(*issueAddress),
+		RecipientName:    strings.TrimSpace(*recipient),
+		RecipientAddress: strings.TrimSpace(*recipientAddress),
+	}, "", "  ")
+	if err != nil {
+		log.Fatal(err)
+	}
+	batchJSON = append(batchJSON, '\n')
 
-	if err := os.WriteFile(filepath.Join(*out, "batch.json"), []byte(batchJSON), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(*out, "batch.json"), batchJSON, 0o600); err != nil {
 		log.Fatal(err)
 	}
 	// secrets доступны только на чтение владельцу — их печатаем на этикетки и уничтожаем

@@ -36,3 +36,6 @@ data/node-key
 
 # Signer binary
 tools/falcon-signer/falcon-signer
+
+# batch-studio GUI binaries (rebuild via go build, see PROGRESS_MEMO)
+tools/batch-studio/bin/

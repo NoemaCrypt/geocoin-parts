@@ -178,12 +178,45 @@ mainnet.
 - Учётный сайдчейн `parts-units` зарегистрирован в mainnet (owner GEO1NVcbME…):
   genesis `80e6aea8…`, LOCK_DEPOSIT `64159233…`, REGISTER `52b3d8dd…`,
   чекпоинт #1 (batch_root партии) `5b67a753…` — всё в эксплорере.
-- Web-checker развёрнут на сервере 31.57.106.113 (nginx → systemd
+- Web-checker был развёрнут на сервере 31.57.106.113 (nginx → systemd
   geocoin-parts.service, порт 3000): прод-режим, 5 локалей, партия batch-0001
-  (units.csv/batch.json БЕЗ secrets), custody-путь. Якорение на сервере
-  отключено (нода на сервере не запущена) — погашения на сервере пишутся в
-  локальный scans.jsonl; якорение остаётся за локальным backend'ом.
-- При деплое удалён старый демо-сайт (pm2 usg, /opt/usg).
+  (units.csv/batch.json БЕЗ secrets), custody-путь; якорение было отключено.
+  При деплое удалён старый демо-сайт (pm2 usg, /opt/usg).
+  Сервер 31.57.106.113 заменён (недоступен) — всё переехало на
+  31.57.17.207, см. ниже.
+
+## Сервер 31.57.17.207 — нода + чекер + якорение в одном месте
+
+- Нода mainnet: `/opt/geocoin-node/geocoin-node` (systemd geocoin-node.service,
+  кэш БД 384 МБ, RPC 127.0.0.1:3033 admin + /var/lib/geocoin/rpc.pass,
+  wallet-pass в /var/lib/geocoin/wallet.pass). Полностью синхронизирована
+  (7554/7554). P2P 3030 слушает на всех интерфейсах и доступен извне —
+  раздаёт блоки как пир. Addnode на 4 сид-пиры.
+- Чекер: `/opt/geocoin-parts-backend` (systemd geocoin-parts.service,
+  127.0.0.1:3000), nginx proxy. Прод-режим, 5 локалей, партия batch-0001
+  (БЕЗ secrets), custody в batches/custody-state.json.
+- **Якорение включено на сервере**: `-anchor` через локальную ноду по RPC;
+  ключ владельца `/var/lib/geocoin-parts/mainnet-key` (chmod 600),
+  состояние якорения `/var/lib/geocoin-parts/mainnet-anchor-state.json`
+  (next_height=2). Локальные процессы на dev-машине погашены
+  (mainnet-нода, loadnet-нода, backend с якорением); данные data/mainnet*,
+  ключ и anchor-state сохранены локально.
+- falcon-signer: `/opt/geocoin-node/falcon-signer`.
+- GUI выпуска тиража: `tools/batch-studio` (PySide6, стиль GeoCoin) — обёртка
+  над provision + labelgen; деплой батча на сервер через
+  `server-upload/` (без secrets). Секреты остаются на рабочей машине.
+- **TODO DNS (Cloudflare, зона geocoin.network)**: (1) добавить A
+  `31.57.17.207` в набор `seed` (DNS only) — чтобы ноду находили как пир;
+  (2) создать A `check` → `31.57.17.207` (DNS only) — привязка чекера.
+  После — certbot (HTTPS) и правка `-public-url` чекера на боевой URL
+  (placeholder `https://check.geocoin.parts/u/{unit}` до согласования домена).
+
+## Пересборка Go-бинарников batch-studio
+
+```sh
+cd services/provisioning && go build -o ../../tools/batch-studio/bin/provision ./cmd/provision
+cd services/labelgen    && go build -o ../../tools/batch-studio/bin/labelgen ./cmd/labelgen
+```
 
 ## Ограничения
 

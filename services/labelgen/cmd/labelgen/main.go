@@ -36,9 +36,13 @@ func main() {
 		log.Fatal(err)
 	}
 	var meta struct {
-		Units     int    `json:"units"`
-		Label     string `json:"label"`
-		BatchRoot string `json:"batch_root"`
+		Units            int    `json:"units"`
+		Label            string `json:"label"`
+		BatchRoot        string `json:"batch_root"`
+		Item             string `json:"item"`
+		IssueAddress     string `json:"issue_address"`
+		RecipientName    string `json:"recipient_name"`
+		RecipientAddress string `json:"recipient_address"`
 	}
 	if err := json.Unmarshal(raw, &meta); err != nil {
 		log.Fatal(err)
@@ -66,11 +70,15 @@ func main() {
 			break
 		}
 		labels = append(labels, sheet.Label{
-			UnitID:    rec[0],
-			ClaimCode: rec[1],
-			BatchName: meta.Label,
-			Serial:    rec[0][:16],
-			PublicURL: strings.ReplaceAll(*urlTmpl, "{unit}", rec[0]),
+			UnitID:           rec[0],
+			ClaimCode:        rec[1],
+			BatchName:        meta.Label,
+			Serial:           rec[0][:16],
+			PublicURL:        strings.ReplaceAll(*urlTmpl, "{unit}", rec[0]),
+			Item:             meta.Item,
+			IssueAddress:     meta.IssueAddress,
+			RecipientName:    meta.RecipientName,
+			RecipientAddress: meta.RecipientAddress,
 		})
 	}
 	if len(labels) == 0 {
@@ -103,8 +111,13 @@ func main() {
 
 	// проще: отдельные svg-файлы на лист + один html-просмотрщик
 	html := "<html><head><meta charset=\"utf-8\"><title>GeoCoin Parts — print preview</title>" +
-		"<style>body{background:#666;margin:0;font-family:sans-serif}.sheet{background:#fff;margin:10px auto;width:210mm;display:block;box-shadow:0 2px 8px rgba(0,0,0,.5)}" +
-		"h2{color:#fff;font-size:13px;margin:14px 0 2px 12px}</style></head><body>\n"
+		"<style>body{background:#080b10;margin:0;font-family:sans-serif}" +
+		"header{padding:18px 28px 14px;border-bottom:1px solid rgba(214,168,79,.5)}" +
+		"header h1{color:#fff5de;font-size:18px;margin:0;letter-spacing:2px}" +
+		"header p{color:#b8c0cc;font-size:12px;margin:5px 0 0}" +
+		".sheet{background:#fff;margin:16px auto;width:210mm;display:block;box-shadow:0 0 0 1px rgba(214,168,79,.55),0 2px 14px rgba(0,0,0,.65)}" +
+		"h2{color:#d6a84f;font-size:13px;margin:18px 0 4px 28px;letter-spacing:1px;text-transform:uppercase}</style></head><body>" +
+		fmt.Sprintf("<header><h1>GEOCOIN PARTS · PRINT PREVIEW</h1><p>%d · %d A4</p></header>\n", len(labels), totalSheets)
 	for s := 0; s < totalSheets; s++ {
 		start := s * perSheet
 		end := start + perSheet
@@ -143,14 +156,15 @@ func main() {
 		log.Fatal(err)
 	}
 	mw := csv.NewWriter(mf)
-	_ = mw.Write([]string{"sheet", "pos", "unit_id_hex", "claim_code", "batch_root"})
+	_ = mw.Write([]string{"sheet", "pos", "unit_id_hex", "claim_code", "batch_root", "item", "issued_at", "recipient"})
 	for s := 0; s < totalSheets; s++ {
 		for k := 0; k < perSheet; k++ {
 			idx := s*perSheet + k
 			if idx >= len(labels) {
 				break
 			}
-			_ = mw.Write([]string{fmt.Sprint(s + 1), fmt.Sprint(k + 1), labels[idx].UnitID, labels[idx].ClaimCode, meta.BatchRoot})
+			_ = mw.Write([]string{fmt.Sprint(s + 1), fmt.Sprint(k + 1), labels[idx].UnitID, labels[idx].ClaimCode, meta.BatchRoot,
+				meta.Item, meta.IssueAddress, strings.TrimSpace(meta.RecipientName + ", " + meta.RecipientAddress)})
 		}
 	}
 	mw.Flush()
