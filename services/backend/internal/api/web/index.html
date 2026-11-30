@@ -197,6 +197,8 @@
   .verdict--warn b { color: #ffc107; }
   .verdict--bad { display: block; border-color: var(--danger); background: var(--danger-soft); }
   .verdict--bad b { color: #ff7b72; }
+  .verdict--celebrate { display: block; border-color: rgba(76, 175, 80, 0.7); background: var(--ok-soft); box-shadow: inset 0 0 0 1px var(--gold-soft); }
+  .verdict--celebrate b { color: #6fd374; font-size: 16px; }
   html[data-theme="light"] .verdict--ok b { color: #2e7d32; }
   html[data-theme="light"] .verdict--warn b { color: #9a7a00; }
   html[data-theme="light"] .verdict--bad b { color: #b23434; }
@@ -326,7 +328,7 @@
     <input id="unit" class="field" placeholder="unit_id (hex, 64)" data-i18n-ph="unitPh" spellcheck="false">
     <div class="sample-row">
       <span data-i18n="sampleTry">Попробуйте пример товара:</span>
-      <button class="sample-chip" id="sampleChip" onclick="useSample()" title="bc7bba35bad20f0d2b60addbf0752e4919b6c4ede19bcebed9dab66c81408ea6">bc7bba35…408ea6</button>
+      <button class="sample-chip" id="sampleChip" onclick="useSample()" title="cd68c2b18d57b158e95f0a5e1d228d872d301df5196f9e80dfa9deb4db8bb87d">cd68c2b1…bb87d</button>
     </div>
     <div class="actions">
       <button class="action-link action-link--primary" id="btnCheck" onclick="check()">
@@ -401,6 +403,10 @@ const I18N = {
     redeemTitle: "Активация (погашение кода)", redeemHint: "код под скретчем",
     codePh: "XXXXXX-XXXXXX-XXXXXX-XXXXXX", btnRedeem: "Погасить (активировать)",
     redeemNote: "Не вскрывайте упаковку до покупки. Погашение необратимо и фиксируется в блокчейне: после активации код повторно использовать нельзя — клоны этикетки мгновенно выявляются.",
+    redeemCongrats: "🎉 Поздравляем с покупкой! Товар оригинальный, подлинный и верифицирован в блокчейне GeoCoin. Код активирован — жизненный цикл товара закрыт.",
+    redeemRepeat: "Код уже был активирован ранее. Повторная активация невозможна — если вы только что приобрели товар с этим кодом, перед вами, вероятно, клон этикетки.",
+    redeemBadCode: "Неверный секретный код. Проверьте код под скретч-слоем: символы 0/O и 1/I/l легко перепутать.",
+    redeemUnknown: "Единица не найдена в реестре: подделка или другая сеть.",
     custodyTitle: "Путь товара",
     holderFactory: "Завод (выпуск ОТК)",
     region: (r, lat, lon) => "допустимый регион: " + r + " км от " + lat + ", " + lon,
@@ -431,6 +437,10 @@ const I18N = {
     redeemTitle: "Activation (redeem code)", redeemHint: "code under scratch",
     codePh: "XXXXXX-XXXXXX-XXXXXX-XXXXXX", btnRedeem: "Redeem (activate)",
     redeemNote: "Do not open the packaging before purchase. Redemption is irreversible and recorded on-chain: after activation the code cannot be reused — label clones are detected instantly.",
+    redeemCongrats: "🎉 Congratulations on your purchase! The product is original, genuine and verified on the GeoCoin blockchain. The code is now activated — the product lifecycle is closed.",
+    redeemRepeat: "This code was already activated earlier. Activation cannot be repeated — if you have just bought this item, the label is likely a clone.",
+    redeemBadCode: "Invalid secret code. Check the code under the scratch layer: 0/O and 1/I/l are easy to confuse.",
+    redeemUnknown: "Unit not found in the registry: counterfeit or another network.",
     custodyTitle: "Product journey",
     holderFactory: "Factory (QA release)",
     region: (r, lat, lon) => "allowed region: " + r + " km from " + lat + ", " + lon,
@@ -461,6 +471,10 @@ const I18N = {
     redeemTitle: "Aktivierung (Code einlösen)", redeemHint: "Code unter Rubbelschicht",
     codePh: "XXXXXX-XXXXXX-XXXXXX-XXXXXX", btnRedeem: "Einlösen (aktivieren)",
     redeemNote: "Verpackung nicht vor dem Kauf öffnen. Die Einlösung ist unwiderruflich und wird in der Blockchain fixiert: nach der Aktivierung kann der Code nicht wiederverwendet werden — Label-Klone werden sofort erkannt.",
+    redeemCongrats: "🎉 Glückwunsch zum Kauf! Das Produkt ist original, echt und in der GeoCoin-Blockchain verifiziert. Der Code ist jetzt aktiviert — der Lebenszyklus ist abgeschlossen.",
+    redeemRepeat: "Dieser Code wurde bereits aktiviert. Eine erneute Aktivierung ist nicht möglich — wenn Sie den Artikel gerade gekauft haben, ist das Etikett wahrscheinlich ein Klon.",
+    redeemBadCode: "Falscher Geheimcode. Prüfen Sie den Code unter der Rubbelschicht: 0/O und 1/I/l lassen sich leicht verwechseln.",
+    redeemUnknown: "Einheit nicht im Register gefunden: Fälschung oder anderes Netzwerk.",
     custodyTitle: "Produktweg",
     holderFactory: "Werk (QA-Freigabe)",
     region: (r, lat, lon) => "zulässige Region: " + r + " km von " + lat + ", " + lon,
@@ -491,6 +505,10 @@ const I18N = {
     redeemTitle: "Activación (canjear código)", redeemHint: "código bajo capa rasparable",
     codePh: "XXXXXX-XXXXXX-XXXXXX-XXXXXX", btnRedeem: "Canjear (activar)",
     redeemNote: "No abra el embalaje antes de comprar. El canje es irreversible y se registra en la blockchain: tras la activación el código no puede reutilizarse — los clones de etiqueta se detectan al instante.",
+    redeemCongrats: "🎉 ¡Enhorabuena por su compra! El producto es original, auténtico y está verificado en la blockchain de GeoCoin. El código ya está activado — el ciclo de vida del producto está cerrado.",
+    redeemRepeat: "Este código ya fue activado anteriormente. No se puede activar de nuevo — si acaba de comprar este artículo, la etiqueta probablemente es un clon.",
+    redeemBadCode: "Código secreto incorrecto. Revise el código bajo la capa de raspar: 0/O y 1/I/l se confunden fácilmente.",
+    redeemUnknown: "Unidad no encontrada en el registro: falsificación u otra red.",
     custodyTitle: "Ruta del producto",
     holderFactory: "Fábrica (liberación QC)",
     region: (r, lat, lon) => "región permitida: " + r + " km desde " + lat + ", " + lon,
@@ -521,6 +539,10 @@ const I18N = {
     redeemTitle: "激活（兑换代码）", redeemHint: "刮刮层下的代码",
     codePh: "XXXXXX-XXXXXX-XXXXXX-XXXXXX", btnRedeem: "兑换（激活）",
     redeemNote: "购买前请勿拆开包装。兑换不可逆并记录在区块链上：激活后代码不可重复使用——克隆标签会被立即识别。",
+    redeemCongrats: "🎉 恭喜您完成购买！商品为原装正品，并已在 GeoCoin 区块链上完成验证。代码已激活——商品生命周期已结束。",
+    redeemRepeat: "该代码此前已被激活。无法重复激活——如果您刚刚购买该商品，标签很可能是克隆品。",
+    redeemBadCode: "秘密代码错误。请检查刮刮层下的代码：0/O 和 1/I/l 容易混淆。",
+    redeemUnknown: "注册表中未找到该单元：伪造或属于其他网络。",
     custodyTitle: "商品流转",
     holderFactory: "工厂（质检放行）",
     region: (r, lat, lon) => "允许区域：" + r + " 公里（自 " + lat + ", " + lon + "）",
@@ -600,7 +622,7 @@ async function post(path, body) {
 }
 
 async function useSample() {
-  document.getElementById('unit').value = 'bc7bba35bad20f0d2b60addbf0752e4919b6c4ede19bcebed9dab66c81408ea6';
+  document.getElementById('unit').value = 'cd68c2b18d57b158e95f0a5e1d228d872d301df5196f9e80dfa9deb4db8bb87d';
   await check();
 }
 
@@ -633,8 +655,27 @@ async function redeem() {
   const code = document.getElementById('code').value.trim();
   if (!id || !code) return;
   const res = await post('/api/redeem', {unit_id: id, claim_code: code});
-  render(res.body.unit, null, res.ok);
   document.getElementById('code').value = '';
+  // post() возвращает {status, body}: успех по body.ok (res.ok не существует)
+  if (res.body && res.body.ok && res.body.unit) {
+    render(res.body.unit, null, true, true); // успех -> поздравление
+    return;
+  }
+  // ошибка: обновляем состояние и показываем предупреждение
+  try {
+    const r = await fetch('/api/unit/' + id);
+    const st = await r.json();
+    if (st) render(st, null, false);
+  } catch (e) {}
+  const err = (res.body && res.body.error) || '';
+  const msg = err === 'UNIT_ALREADY_SPENT' ? t('redeemRepeat')
+            : err === 'BAD_CLAIM_CODE' ? t('redeemBadCode')
+            : err === 'UNIT_NOT_FOUND' ? t('redeemUnknown') : null;
+  if (msg) {
+    const el = document.getElementById('status');
+    el.className = 'verdict verdict--bad';
+    el.innerHTML = '<b>' + msg + '</b>';
+  }
 }
 
 // dealerName — имя дилера на текущей локали (fallback: name → dealer_id)
@@ -649,7 +690,7 @@ function placeName(p, z) {
   return p.name || p.to || '';
 }
 
-function render(st, extraMsg, ok) {
+function render(st, extraMsg, ok, celebrate) {
   last = st;
   lastState = {st, extraMsg, ok};
   if (!st) return;
@@ -680,9 +721,14 @@ function render(st, extraMsg, ok) {
   }
 
   if (st.status === 'redeemed') {
-    el.className = 'verdict verdict--bad';
-    const d = st.redeemed_at ? new Date(st.redeemed_at * 1000).toLocaleString() : '';
-    el.innerHTML = '<b>' + t('vRedeemed')(d) + '</b>';
+    if (celebrate) {
+      el.className = 'verdict verdict--celebrate';
+      el.innerHTML = '<b>' + t('redeemCongrats') + '</b>';
+    } else {
+      el.className = 'verdict verdict--bad';
+      const d = st.redeemed_at ? new Date(st.redeemed_at * 1000).toLocaleString() : '';
+      el.innerHTML = '<b>' + t('vRedeemed')(d) + '</b>';
+    }
   } else if (!st.found) {
     el.className = 'verdict verdict--bad';
     el.innerHTML = '<b>' + t('vNotFound') + '</b>';

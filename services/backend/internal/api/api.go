@@ -496,7 +496,7 @@ func (s *Server) handleRedeem(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "internal", 500)
 	default:
 		st := s.unitState(req.UnitID, now)
-		writeJSON(w, httpResp{OK: true, Message: "Деталь погашена и привязана к автомобилю. Жизненный цикл закрыт.", Unit: st})
+		writeJSON(w, httpResp{OK: true, Message: "Товар активирован первым владельцем. Жизненный цикл закрыт.", Unit: st})
 		// якорение: погашение уходит в очередь чекпоинта L1
 		if s.Anchor != nil {
 			vinHashHex := ""
