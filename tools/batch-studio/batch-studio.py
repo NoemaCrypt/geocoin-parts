@@ -10,6 +10,7 @@
 
 import json
 import os
+import shlex
 import shutil
 import stat
 import subprocess
@@ -657,11 +658,16 @@ class BatchStudio(QWidget):
         src = self.batch_dir / "server-upload"
         # IdentitiesOnly + только пароль: без этого ssh предлагает ключи агента и
         # сервер обрывает связь ("Too many authentication failures") до пароля.
+        # Пути через shlex.quote: имена с пробелами ("Рабочий стол", "Колотушкин
+        # Договор") не должны рваться по пробелам.
+        q = shlex.quote
+        opts = "-o StrictHostKeyChecking=no -o IdentitiesOnly=yes -o PubkeyAuthentication=no"
+        mkdir_cmd = q(f"mkdir -p {remote}/{name}")
+        restart_cmd = q("systemctl restart geocoin-parts && sleep 4 && journalctl -u geocoin-parts -n 4 --no-pager | tail -3")
         return (
-            f"set -e; ssh -o StrictHostKeyChecking=no -o IdentitiesOnly=yes -o PubkeyAuthentication=no {host} 'mkdir -p {remote}/{name}'; "
-            f"scp -o StrictHostKeyChecking=no -o IdentitiesOnly=yes -o PubkeyAuthentication=no {src}/batch.json {src}/units.csv {host}:{remote}/{name}/; "
-            f"ssh -o StrictHostKeyChecking=no -o IdentitiesOnly=yes -o PubkeyAuthentication=no {host} 'systemctl restart geocoin-parts && sleep 4 && "
-            f"journalctl -u geocoin-parts -n 4 --no-pager | tail -3'"
+            f"set -e; ssh {opts} {q(host)} {mkdir_cmd}; "
+            f"scp {opts} {q(str(src / 'batch.json'))} {q(str(src / 'units.csv'))} {q(host + ':' + remote + '/' + name + '/')}; "
+            f"ssh {opts} {q(host)} {restart_cmd}"
         )
 
     def run_deploy(self) -> None:
