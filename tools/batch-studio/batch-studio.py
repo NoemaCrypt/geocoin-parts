@@ -655,10 +655,12 @@ class BatchStudio(QWidget):
         remote = self.s_remote.text().strip().rstrip("/")
         name = self.batch_dir.name
         src = self.batch_dir / "server-upload"
+        # IdentitiesOnly + только пароль: без этого ssh предлагает ключи агента и
+        # сервер обрывает связь ("Too many authentication failures") до пароля.
         return (
-            f"set -e; ssh -o StrictHostKeyChecking=no {host} 'mkdir -p {remote}/{name}'; "
-            f"scp -o StrictHostKeyChecking=no {src}/batch.json {src}/units.csv {host}:{remote}/{name}/; "
-            f"ssh -o StrictHostKeyChecking=no {host} 'systemctl restart geocoin-parts && sleep 4 && "
+            f"set -e; ssh -o StrictHostKeyChecking=no -o IdentitiesOnly=yes -o PubkeyAuthentication=no {host} 'mkdir -p {remote}/{name}'; "
+            f"scp -o StrictHostKeyChecking=no -o IdentitiesOnly=yes -o PubkeyAuthentication=no {src}/batch.json {src}/units.csv {host}:{remote}/{name}/; "
+            f"ssh -o StrictHostKeyChecking=no -o IdentitiesOnly=yes -o PubkeyAuthentication=no {host} 'systemctl restart geocoin-parts && sleep 4 && "
             f"journalctl -u geocoin-parts -n 4 --no-pager | tail -3'"
         )
 
