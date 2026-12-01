@@ -28,6 +28,9 @@ func main() {
 
 	// якорение в изолированную ноду degree-load
 	anchor := flag.Bool("anchor", false, "якорить батчи и погашения в L1 через RPC ноды")
+	// Включать только когда ВСЕ ноды сети обновлены: пиры на старой версии
+	// отвергнут чекпоинт v3, и якорение встанет.
+	anchorMetadata := flag.Bool("anchor-metadata", false, "чекпоинты версии 3 с метаданными реестра (service discovery)")
 	demoScan := flag.Bool("demo-scan", false, "включить кнопку «Демо-скан» в web-checker (только для демо/стендов)")
 	rpcURL := flag.String("rpc-url", "http://127.0.0.1:23033/", "RPC ноды GeoCoin")
 	rpcUser := flag.String("rpc-user", "admin", "RPC пользователь (admin)")
@@ -89,6 +92,7 @@ func main() {
 		}
 		client := node.NewClient(*rpcURL, *rpcUser, strings.TrimSpace(string(pass)), *signer, strings.TrimSpace(string(key)))
 		anc, err := node.LoadAnchorer(client, *schemaHash, *sidechainNamespace, *sidechainName, *anchorStatePath, 8.0, 5000, *uniqueNamespace, log.Printf)
+		anc.MetadataV3 = *anchorMetadata
 		if err != nil {
 			log.Fatal(err)
 		}

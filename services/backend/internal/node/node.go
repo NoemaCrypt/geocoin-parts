@@ -129,6 +129,9 @@ type SidechainGenesis struct {
 
 // Anchorer владеет жизненным циклом учётного сайдчейна «parts-units».
 type Anchorer struct {
+	// MetadataV3 — слать чекпоинты версии 3 с метаданными реестра
+	// (требует обновлённых нод в сети; до этого — совместимая версия 1).
+	MetadataV3  bool
 	Client      *Client
 	SchemaHash  string
 	Namespace   string
@@ -498,6 +501,12 @@ func (a *Anchorer) AnchorState(root string) (string, error) {
 		"fee":               a.CheckFee,
 		"proof_hex":         proof.ProofHex,
 	}
+	if a.MetadataV3 {
+		// Версия 3: подписанные метаданные реестра едут в L1 в payload
+		// чекпоинта — эксплорер достаёт verifier-сервис из on-chain.
+		item["version"] = 3
+		item["metadata"] = registryMetadata(a.Namespace)
+	}
 	var created struct {
 		TxHex    string `json:"tx_hex"`
 		Payloads []struct {
@@ -539,4 +548,26 @@ func (a *Anchorer) AnchorState(root string) (string, error) {
 	a.NextHeight++
 	a.saveState()
 	return txid, nil
+}
+
+// registryMetadata — JSON-метаданные реестра для payload чекпоинта (версия 3):
+// эксплорер показывает verifier-сервис реестра из on-chain данных.
+// {value} в verify_url эксплорер заменяет на проверяемый 64-hex.
+func registryMetadata(namespace string) string {
+	name := "GeoCoin Parts"
+	verify := "https://check.geocoin.network/batch/{value}"
+	if namespace != "" && namespace != "parts-units" {
+		// Чужой namespace — не подставляем наш сервис (безопасный дефолт).
+		name = namespace
+		verify = ""
+	}
+	b, err := json.Marshal(map[string]any{
+		"namespace":  namespace,
+		"name":       name,
+		"verify_url": verify,
+	})
+	if err != nil {
+		return ""
+	}
+	return string(b)
 }
