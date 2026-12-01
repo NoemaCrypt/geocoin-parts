@@ -47,8 +47,9 @@ type Batch struct {
 }
 
 type Chain struct {
-	Batches map[string]*Batch
-	trees   map[string]*merkle.Tree // mock: in-memory пруфы для тестовых батчей
+	Batches   map[string]*Batch
+	trees     map[string]*merkle.Tree // mock: in-memory пруфы для тестовых батчей
+	statePath string                  // JSON-файл состояний погашения (Spent/SpentAt/VIN)
 }
 
 func New() *Chain {
@@ -187,7 +188,100 @@ func (c *Chain) Redeem(unitID [32]byte, claimCode string, vinHash [32]byte, ts i
 	b.Spent[unitID] = true
 	b.SpentAt[unitID] = ts
 	b.VIN[unitID] = vinHash
+	c.persistSpentLocked()
 	return nil
+}
+
+// SetStatePath задаёт файл персистентности погашений; LoadSpentState — вызвать
+// после загрузки всех батчей.
+func (c *Chain) SetStatePath(p string) { c.statePath = p }
+
+// LoadSpentState восстанавливает погашенные единицы после перезапуска.
+func (c *Chain) LoadSpentState() {
+	if c.statePath == "" {
+		return
+	}
+	raw, err := os.ReadFile(c.statePath)
+	if err != nil {
+		return
+	}
+	var snap struct {
+		Batches map[string]map[string]struct {
+			SpentAt int64  `json:"spent_at"`
+			VIN     string `json:"vin"`
+		} `json:"batches"`
+	}
+	if json.Unmarshal(raw, &snap) != nil {
+		return
+	}
+	for batchID, units := range snap.Batches {
+		b, ok := c.Batches[batchID]
+		if !ok {
+			continue
+		}
+		for uid, rec := range units {
+			ub, err := hex.DecodeString(uid)
+			if err != nil || len(ub) != 32 {
+				continue
+			}
+			var id [32]byte
+			copy(id[:], ub)
+			if _, known := b.Units[id]; !known {
+				continue
+			}
+			b.Spent[id] = true
+			b.SpentAt[id] = rec.SpentAt
+			if rec.VIN != "" {
+				if vb, err := hex.DecodeString(rec.VIN); err == nil && len(vb) == 32 {
+					copy(id[:], vb)
+					b.VIN[id] = id
+				}
+			}
+		}
+	}
+}
+
+// persistSpentLocked сохраняет погашенные единицы на диск (best-effort).
+func (c *Chain) persistSpentLocked() {
+	if c.statePath == "" {
+		return
+	}
+	snap := struct {
+		Batches map[string]map[string]struct {
+			SpentAt int64  `json:"spent_at"`
+			VIN     string `json:"vin"`
+		} `json:"batches"`
+	}{Batches: map[string]map[string]struct {
+		SpentAt int64  `json:"spent_at"`
+		VIN     string `json:"vin"`
+	}{}}
+	for batchID, b := range c.Batches {
+		m := map[string]struct {
+			SpentAt int64  `json:"spent_at"`
+			VIN     string `json:"vin"`
+		}{}
+		for uid, spent := range b.Spent {
+			if !spent {
+				continue
+			}
+			rec := struct {
+				SpentAt int64  `json:"spent_at"`
+				VIN     string `json:"vin"`
+			}{SpentAt: b.SpentAt[uid]}
+			if v, ok := b.VIN[uid]; ok {
+				rec.VIN = hex.EncodeToString(v[:])
+			}
+			m[hex.EncodeToString(uid[:])] = rec
+		}
+		if len(m) > 0 {
+			snap.Batches[batchID] = m
+		}
+	}
+	raw, err := json.MarshalIndent(snap, "", "  ")
+	if err != nil {
+		return
+	}
+	_ = os.WriteFile(c.statePath, raw, 0o600)
 }
 
 // Status единицы: redeemed-дата или nil.

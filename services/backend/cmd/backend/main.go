@@ -69,6 +69,10 @@ func main() {
 		log.Printf("якорен батч %s (%s): %d единиц, root %s", b.ID, b.Label, len(b.Units), c.BatchRootHex(b.ID))
 	}
 
+	// Персистентность погашений: состояния Spent/SpentAt/VIN переживают перезапуск.
+	c.SetStatePath(filepath.Join(*batchesDir, "spent-state.json"))
+	c.LoadSpentState()
+
 	srv := &api.Server{Chain: c, ScanLog: *logPath, DemoScan: *demoScan, Custody: chain.NewCustodyRegistry(filepath.Join(*batchesDir, "custody-state.json"))}
 
 	if *anchor {
