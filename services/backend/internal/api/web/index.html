@@ -398,6 +398,7 @@ const I18N = {
     netChip: "узел проверки",
     checkTitle: "Проверить подлинность", checkHint: "unit_id · hex64", sampleTry: "Попробуйте пример товара:",
     batchItem: "Имущество:", batchIssued: "Выпущено (типография):", batchRecipient: "Передано:",
+    sealedIn: "Запечатано в GeoCoin:", sealedCheck: "чекпоинт", sealedPending: "будет запечатано при следующем чекпоинте", sealedInExplorer: "открыть в эксплорере",
     unitPh: "unit_id (hex, 64)", btnCheck: "Проверить", btnDemo: "Демо-скан",
     statTotal: "сканов всего", stat24: "за 24 ч", statRisk: "риск / 100",
     redeemTitle: "Активация (погашение кода)", redeemHint: "код под скретчем",
@@ -432,6 +433,7 @@ const I18N = {
     netChip: "verification node",
     checkTitle: "Verify authenticity", checkHint: "unit_id · hex64", sampleTry: "Try a sample product:",
     batchItem: "Item:", batchIssued: "Printed at:", batchRecipient: "Transferred to:",
+    sealedIn: "Sealed in GeoCoin:", sealedCheck: "checkpoint", sealedPending: "will be sealed at the next checkpoint", sealedInExplorer: "open in explorer",
     unitPh: "unit_id (hex, 64)", btnCheck: "Verify", btnDemo: "Demo scan",
     statTotal: "scans total", stat24: "in 24 h", statRisk: "risk / 100",
     redeemTitle: "Activation (redeem code)", redeemHint: "code under scratch",
@@ -466,6 +468,7 @@ const I18N = {
     netChip: "verifikationsknoten",
     checkTitle: "Echtheit prüfen", checkHint: "unit_id · hex64", sampleTry: "Beispieldetail testen:",
     batchItem: "Artikel:", batchIssued: "Gedruckt bei:", batchRecipient: "Übergeben an:",
+    sealedIn: "In GeoCoin versiegelt:", sealedCheck: "Checkpoint", sealedPending: "wird beim nächsten Checkpoint versiegelt", sealedInExplorer: "im Explorer öffnen",
     unitPh: "unit_id (hex, 64)", btnCheck: "Prüfen", btnDemo: "Demo-Scan",
     statTotal: "Scans gesamt", stat24: "in 24 Std.", statRisk: "Risiko / 100",
     redeemTitle: "Aktivierung (Code einlösen)", redeemHint: "Code unter Rubbelschicht",
@@ -500,6 +503,7 @@ const I18N = {
     netChip: "nodo de verificación",
     checkTitle: "Verificar autenticidad", checkHint: "unit_id · hex64", sampleTry: "Probar un producto de ejemplo:",
     batchItem: "Artículo:", batchIssued: "Impreso en:", batchRecipient: "Entregado a:",
+    sealedIn: "Sellado en GeoCoin:", sealedCheck: "punto de control", sealedPending: "se sellará en el próximo punto de control", sealedInExplorer: "abrir en el explorador",
     unitPh: "unit_id (hex, 64)", btnCheck: "Verificar", btnDemo: "Escaneo demo",
     statTotal: "escaneos totales", stat24: "en 24 h", statRisk: "riesgo / 100",
     redeemTitle: "Activación (canjear código)", redeemHint: "código bajo capa rasparable",
@@ -534,6 +538,7 @@ const I18N = {
     netChip: "验证节点",
     checkTitle: "验证真伪", checkHint: "unit_id · hex64", sampleTry: "试试示例商品：",
     batchItem: "物品：", batchIssued: "印刷地址：", batchRecipient: "交付至：",
+    sealedIn: "已在 GeoCoin 封存：", sealedCheck: "检查点", sealedPending: "将在下一个检查点封存", sealedInExplorer: "在区块浏览器中打开",
     unitPh: "unit_id（十六进制，64 位）", btnCheck: "验证", btnDemo: "演示扫描",
     statTotal: "累计扫描", stat24: "24 小时内", statRisk: "风险 / 100",
     redeemTitle: "激活（兑换代码）", redeemHint: "刮刮层下的代码",
@@ -690,6 +695,8 @@ function placeName(p, z) {
   return p.name || p.to || '';
 }
 
+const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+
 function render(st, extraMsg, ok, celebrate) {
   last = st;
   lastState = {st, extraMsg, ok};
@@ -752,13 +759,58 @@ function render(st, extraMsg, ok, celebrate) {
     el.className = 'verdict verdict--ok';
     el.innerHTML = '<b>' + t('vOkDefault') + '</b><br>' + t('vOkStatus');
   }
-  const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
   let metaHtml = 'batch_root: <code>' + (st.batch_root || '—') + '</code><br>unit_id: <code>' + (st.unit_id || '—') + '</code>';
   if (st.item) metaHtml += '<br>' + t('batchItem') + ' <code>' + esc(st.item) + '</code>';
   if (st.issue_address) metaHtml += '<br>' + t('batchIssued') + ' <code>' + esc(st.issue_address) + '</code>';
   if (st.recipient_name || st.recipient_address)
     metaHtml += '<br>' + t('batchRecipient') + ' <code>' + [st.recipient_name, st.recipient_address].filter(Boolean).map(esc).join(', ') + '</code>';
+  if (st.batch_id) {
+    metaHtml += '<br>batch_id: <code><a href="/batch/' + st.batch_id + '">' + st.batch_id.slice(0, 16) + '…</a></code>';
+    const a = st.batch_anchor;
+    if (a) {
+      metaHtml += '<br>' + t('sealedIn') + ' <b>' + t('sealedCheck') + ' #' + a.checkpoint + '</b> · tx <code>' + String(a.txid).slice(0, 10) + '…</code>'
+        + ' · <a href="https://explorer.geocoin.network/tx/' + a.txid + '" target="_blank" rel="noopener noreferrer">' + t('sealedInExplorer') + '</a>';
+    } else {
+      metaHtml += '<br>' + t('sealedIn') + ' <i>' + t('sealedPending') + '</i>';
+    }
+  }
   meta.innerHTML = metaHtml;
+}
+
+// страница партии /batch/{batch_id}: метаданные + «печать» в L1
+async function batchPage(id) {
+  document.querySelector('.hero h1').textContent = 'GeoCoin Parts — batch';
+  document.getElementById('unit').value = '';
+  const el = document.getElementById('status');
+  el.style.display = 'block';
+  try {
+    const res = await fetch('/api/batch/' + encodeURIComponent(id));
+    const d = await res.json();
+    if (!d.ok) {
+      el.className = 'verdict verdict--bad';
+      el.innerHTML = '<b>' + (d.message || 'Batch not found') + '</b>';
+      return;
+    }
+    el.className = 'verdict verdict--ok';
+    let html = '<b>' + (d.label || d.batch_id.slice(0, 12) + '…') + '</b><br>';
+    if (d.item) html += esc(d.item) + ' · ';
+    html += d.units + ' units<br>batch_root: <code>' + d.batch_root + '</code>';
+    if (d.issue_address) html += '<br>' + t('batchIssued') + ' <code>' + esc(d.issue_address) + '</code>';
+    if (d.recipient_name || d.recipient_address)
+      html += '<br>' + t('batchRecipient') + ' <code>' + [d.recipient_name, d.recipient_address].filter(Boolean).map(esc).join(', ') + '</code>';
+    const a = d.anchor;
+    html += '<br>' + t('sealedIn') + ' ';
+    if (a) {
+      html += '<b>' + t('sealedCheck') + ' #' + a.checkpoint + '</b> · tx <code>' + String(a.txid).slice(0, 12) + '…</code>'
+        + ' · <a href="https://explorer.geocoin.network/tx/' + a.txid + '" target="_blank" rel="noopener noreferrer">' + t('sealedInExplorer') + '</a>';
+    } else {
+      html += '<i>' + t('sealedPending') + '</i>';
+    }
+    el.innerHTML = html;
+  } catch (e) {
+    el.className = 'verdict verdict--bad';
+    el.innerHTML = '<b>Batch lookup failed</b>';
+  }
 }
 
 // глубокие ссылки вместо мобильного приложения:
@@ -785,6 +837,11 @@ async function deepLink() {
         document.getElementById('code').focus();
       }
     } catch (e) {}
+    return;
+  }
+  m = p.match(/^\/batch\/([0-9a-fA-F]{64})$/);
+  if (m) {
+    batchPage(m[1].toLowerCase());
   }
 }
 

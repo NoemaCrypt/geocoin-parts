@@ -17,6 +17,8 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"os"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -76,6 +78,62 @@ type Server struct {
 	PendingBaseline bool      // batch_root ещё не закреплён
 	Pending         []receipt // погашения, ожидающие чекпоинта
 	CustodyPending  []custodyRec // custody-события, ожидающие чекпоинта
+
+	// Seals — «печати» партий: batch_id → чекпоинт L1 (переживает рестарт).
+	Seals    map[string]BatchSeal
+	sealPath string
+}
+
+// SetSealPath задаёт файл печатей партий; вызывается до LoadSeals.
+func (s *Server) SetSealPath(p string) { s.sealPath = p }
+
+// LoadSeals восстанавливает печати партий после перезапуска.
+func (s *Server) LoadSeals() {
+	s.Seals = map[string]BatchSeal{}
+	if s.sealPath == "" {
+		return
+	}
+	raw, err := os.ReadFile(s.sealPath)
+	if err != nil {
+		return
+	}
+	_ = json.Unmarshal(raw, &s.Seals)
+}
+
+func (s *Server) saveSeals() {
+	if s.sealPath == "" {
+		return
+	}
+	raw, err := json.MarshalIndent(s.Seals, "", "  ")
+	if err != nil {
+		return
+	}
+	_ = os.WriteFile(s.sealPath, raw, 0o600)
+}
+
+// sealBatches — после успешного чекпоинта фиксирует, что все текущие партии
+// вошли в state_root (их корни включены в receiptsRoot).
+func (s *Server) sealBatches(txid string) {
+	if s.Anchor == nil {
+		return
+	}
+	if s.Seals == nil {
+		s.Seals = map[string]BatchSeal{}
+	}
+	changed := false
+	for id := range s.Chain.Batches {
+		if _, ok := s.Seals[id]; ok {
+			continue
+		}
+		s.Seals[id] = BatchSeal{
+			BatchID: id, Checkpoint: s.Anchor.NextHeight - 1,
+			TxID: txid, SidechainID: s.Anchor.GenesisHash, SealedAt: time.Now().Unix(),
+		}
+		changed = true
+	}
+	if changed {
+		s.saveSeals()
+	}
 }
 
 // custodyRec — custody-событие для state_root.
@@ -119,6 +177,19 @@ func (s *Server) receiptsRoot() string {
 	}
 	h.Write([]byte(fmt.Sprint(len(s.CustodyPending))))
 	h.Write(lastCust[:])
+	// Корни всех загруженных партий: batch_id становится доказуемым в L1 —
+	// любой может пересчитать merkle-дерево batch.json и сверить с якорем.
+	batchIDs := make([]string, 0, len(s.Chain.Batches))
+	for id := range s.Chain.Batches {
+		batchIDs = append(batchIDs, id)
+	}
+	sort.Strings(batchIDs)
+	for _, id := range batchIDs {
+		b := s.Chain.Batches[id]
+		h.Write([]byte("geocoin:parts:batch:v1"))
+		h.Write([]byte(id))
+		h.Write(b.Root[:])
+	}
 	return hex.EncodeToString(h.Sum(nil))
 }
 
@@ -133,6 +204,7 @@ func (s *Server) FlushPending() (string, error) {
 	s.PendingBaseline = false
 	s.Pending = nil
 	s.CustodyPending = nil
+	s.sealBatches(txid)
 	return txid, nil
 }
 
@@ -149,6 +221,8 @@ func (s *Server) Router() *http.ServeMux {
 	mux.HandleFunc("GET /api/unit-by-code/{code}", s.handleUnitByCode)
 	mux.HandleFunc("GET /u/{id}", s.handleWeb)
 	mux.HandleFunc("GET /r/{code}", s.handleWeb)
+	mux.HandleFunc("GET /batch/{id}", s.handleWeb)
+	mux.HandleFunc("GET /api/batch/{id}", s.handleBatch)
 	mux.HandleFunc("GET /api/unit/{id}/proof", s.handleProof)
 	mux.HandleFunc("POST /api/scan", s.handleScan)
 	mux.HandleFunc("POST /api/redeem", s.handleRedeem)
@@ -281,6 +355,17 @@ type unitState struct {
 	Flags      []string `json:"flags"`
 	Message    string   `json:"message"`
 	Custody    map[string]any `json:"custody,omitempty"`
+	BatchAnchor *BatchSeal `json:"batch_anchor,omitempty"` // «запечатано в L1»
+}
+
+// BatchSeal — привязка партии к чекпоинту L1 (первое включение batch_root
+// в state_root якорения).
+type BatchSeal struct {
+	BatchID     string `json:"batch_id"`
+	Checkpoint  uint64 `json:"checkpoint"`
+	TxID        string `json:"txid"`
+	SidechainID string `json:"sidechain_id"`
+	SealedAt    int64  `json:"sealed_at"`
 }
 
 func (s *Server) unitState(id string, now int64) unitState {
@@ -305,6 +390,10 @@ func (s *Server) unitState(id string, now int64) unitState {
 		st.IssueAddress = b.IssueAddress
 		st.RecipientName = b.RecipientName
 		st.RecipientAddress = b.RecipientAddress
+	}
+	if seal, ok := s.Seals[batchID]; ok {
+		seal.BatchID = batchID
+		st.BatchAnchor = &seal
 	}
 	if spent {
 		st.Status = "redeemed"
@@ -524,6 +613,27 @@ type httpResp struct {
 	Unit    unitState `json:"unit,omitempty"`
 }
 
+// handleBatch — карточка партии: метаданные + «печать» в L1 (для /batch/{id}
+// и глубоких ссылок из эксплорера).
+func (s *Server) handleBatch(w http.ResponseWriter, r *http.Request) {
+	id := strings.ToLower(r.PathValue("id"))
+	b, ok := s.Chain.Batches[id]
+	if !ok {
+		writeJSON(w, httpResp{OK: false, Error: "BATCH_NOT_FOUND", Message: "Партия не найдена."}, 404)
+		return
+	}
+	resp := map[string]any{
+		"ok": true, "batch_id": id, "batch_root": s.Chain.BatchRootHex(id),
+		"label": b.Label, "item": b.Item, "units": len(b.Units),
+		"issue_address": b.IssueAddress,
+		"recipient_name": b.RecipientName, "recipient_address": b.RecipientAddress,
+	}
+	if seal, ok := s.Seals[id]; ok {
+		resp["anchor"] = seal
+	}
+	writeJSON(w, resp)
+}
+
 // handleUnitByCode — поиск unit_id по секретному коду (для глубоких ссылок
 // scratch-QR: страница /r/{code} подставляет юнит в поле погашения).
 func (s *Server) handleUnitByCode(w http.ResponseWriter, r *http.Request) {
@@ -539,7 +649,7 @@ func (s *Server) handleUnitByCode(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleWeb(w http.ResponseWriter, r *http.Request) {
-	if r.URL.Path == "/" || strings.HasPrefix(r.URL.Path, "/u/") || strings.HasPrefix(r.URL.Path, "/r/") {
+	if r.URL.Path == "/" || strings.HasPrefix(r.URL.Path, "/u/") || strings.HasPrefix(r.URL.Path, "/r/") || strings.HasPrefix(r.URL.Path, "/batch/") {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		if s.DemoScan {
 			_, _ = w.Write(webChecker)

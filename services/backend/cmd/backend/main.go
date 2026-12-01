@@ -74,6 +74,9 @@ func main() {
 	c.LoadSpentState()
 
 	srv := &api.Server{Chain: c, ScanLog: *logPath, DemoScan: *demoScan, Custody: chain.NewCustodyRegistry(filepath.Join(*batchesDir, "custody-state.json"))}
+	// «Печати» партий: batch_id → чекпоинт L1 (переживает рестарт).
+	srv.SetSealPath(filepath.Join(*batchesDir, "seal-state.json"))
+	srv.LoadSeals()
 
 	if *anchor {
 		pass, err := os.ReadFile(*rpcPassFile)
