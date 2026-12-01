@@ -94,19 +94,31 @@ type content struct {
 	font     string
 	size     float64
 	gray     float64
+	r, g, b  float64 // RGB-режим (fill+stroke), используется вместе с rgb=true
+	rgb      bool
 	dash     string
 	curFont  string
 	curSize  float64
 	curGray  float64
 	hasGray  bool
+	curR, curG, curB float64
+	curRGB   bool
+	hasColor bool
 }
 
-// ensureColor — оператор цвета обязателен: без "g/G" PDF рисует всё чёрным
-// (раньше «белые» квадраты глазков QR рисовались чёрным — QR не читался).
+// ensureColor — оператор цвета обязателен: без "g/G"/"rg/RG" PDF рисует всё
+// чёрным (раньше «белые» квадраты глазков QR рисовались чёрным — QR не читался).
 func (c *content) ensureColor() {
-	if !c.hasGray || c.curGray != c.gray {
+	if c.rgb {
+		if !c.hasColor || !c.curRGB || c.curR != c.r || c.curG != c.g || c.curB != c.b {
+			fmt.Fprintf(&c.buf, "%.3f %.3f %.3f rg %.3f %.3f %.3f RG\n", c.r, c.g, c.b, c.r, c.g, c.b)
+			c.curR, c.curG, c.curB, c.curRGB, c.hasColor = c.r, c.g, c.b, true, true
+		}
+		return
+	}
+	if !c.hasColor || c.curRGB || c.curGray != c.gray {
 		fmt.Fprintf(&c.buf, "%.3f g %.3f G\n", c.gray, c.gray)
-		c.curGray, c.hasGray = c.gray, true
+		c.curGray, c.curRGB, c.hasColor = c.gray, false, true
 	}
 }
 
@@ -116,7 +128,13 @@ func (c *content) Font(name string, size float64) *content {
 }
 
 func (c *content) SetGray(v float64) *content {
-	c.gray = v
+	c.gray, c.rgb = v, false
+	return c
+}
+
+// SetRGB — цвет fill и stroke в RGB (0..1); операторы rg/RG.
+func (c *content) SetRGB(r, g, b float64) *content {
+	c.r, c.g, c.b, c.rgb = r, g, b, true
 	return c
 }
 

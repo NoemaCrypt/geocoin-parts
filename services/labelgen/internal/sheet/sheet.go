@@ -272,9 +272,9 @@ func drawLabelPDF(c *content, l Label, x, y float64) {
 	c.Font("F3", 5.7).SetGray(0.4).Text(x+3, top-2.2, "geo:claim?u="+l.UnitID[:24]).SetGray(0)
 }
 
-// drawQRFramePDF — тонкая золотая рамка-тихая зона вокруг QR (в печати станет светло-серым).
+// drawQRFramePDF — тонкая золотая рамка-тихая зона вокруг QR (как в SVG: #d6a84f).
 func drawQRFramePDF(c *content, px, py, size, pad, w float64) {
-	c.SetGray(0.62)
+	c.SetRGB(0.839, 0.659, 0.310)
 	c.Rect(px-pad, py-pad, size+2*pad, size+2*pad, false)
 	c.Rect(px-pad+w, py-pad+w, size+2*pad-2*w, size+2*pad-2*w, false)
 	c.SetGray(0)
