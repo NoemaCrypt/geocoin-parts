@@ -66,17 +66,17 @@ func stripDemoScan(html []byte) []byte {
 }
 
 type Server struct {
-	Chain   *chain.Chain
-	ScanLog string // путь к JSONL-логу сканов
-	DemoScan bool // показывать кнопку «Демо-скан» и принимать demo-сканы (-demo-scan)
-	Custody *chain.CustodyRegistry // custody «Завод → Дилер» (Фаза 1)
+	Chain    *chain.Chain
+	ScanLog  string                 // путь к JSONL-логу сканов
+	DemoScan bool                   // показывать кнопку «Демо-скан» и принимать demo-сканы (-demo-scan)
+	Custody  *chain.CustodyRegistry // custody «Завод → Дилер» (Фаза 1)
 
 	// Якорение в L1 (опционально, -anchor): состояние/чекпоинты учётного сайдчейна
 	Anchor          *node.Anchorer
-	AnchorRoot      string    // последнее ЗАКРЕПЛЁННОЕ state_root (hex, пусто — ничего)
-	BaseRoot        string    // batch_root — база состояния до первого чекпоинта
-	PendingBaseline bool      // batch_root ещё не закреплён
-	Pending         []receipt // погашения, ожидающие чекпоинта
+	AnchorRoot      string       // последнее ЗАКРЕПЛЁННОЕ state_root (hex, пусто — ничего)
+	BaseRoot        string       // batch_root — база состояния до первого чекпоинта
+	PendingBaseline bool         // batch_root ещё не закреплён
+	Pending         []receipt    // погашения, ожидающие чекпоинта
 	CustodyPending  []custodyRec // custody-события, ожидающие чекпоинта
 
 	// Seals — «печати» партий: batch_id → чекпоинт L1 (переживает рестарт).
@@ -144,7 +144,6 @@ type custodyRec struct {
 	TS      int64
 }
 
-
 // receipt — погашение для следующего чекпоинта.
 type receipt struct {
 	UnitID  string
@@ -208,12 +207,10 @@ func (s *Server) FlushPending() (string, error) {
 	return txid, nil
 }
 
-
 // pendingWork — есть ли что якорить.
 func (s *Server) HasPendingWork() bool {
 	return s.Anchor != nil && (s.PendingBaseline || len(s.Pending) > 0 || len(s.CustodyPending) > 0)
 }
-
 
 func (s *Server) Router() *http.ServeMux {
 	mux := http.NewServeMux()
@@ -223,6 +220,7 @@ func (s *Server) Router() *http.ServeMux {
 	mux.HandleFunc("GET /r/{code}", s.handleWeb)
 	mux.HandleFunc("GET /batch/{id}", s.handleWeb)
 	mux.HandleFunc("GET /api/batch/{id}", s.handleBatch)
+	mux.HandleFunc("GET /api/batch/{id}/finance", s.handleBatchFinance)
 	mux.HandleFunc("GET /api/unit/{id}/proof", s.handleProof)
 	mux.HandleFunc("POST /api/scan", s.handleScan)
 	mux.HandleFunc("POST /api/redeem", s.handleRedeem)
@@ -258,7 +256,7 @@ func (s *Server) handleCustodyTransfer(w http.ResponseWriter, r *http.Request) {
 		Label   string `json:"label,omitempty"`
 		UnitID  string `json:"unit_id,omitempty"`
 		From    string `json:"from,omitempty"`
-		Zone struct {
+		Zone    struct {
 			DealerID string          `json:"dealer_id"`
 			Country  string          `json:"country"`
 			Name     json.RawMessage `json:"name"` // строка ИЛИ объект {ru,en,de,es,zh}
@@ -313,10 +311,14 @@ func (s *Server) handleCustodyTransfer(w http.ResponseWriter, r *http.Request) {
 		var found bool
 		for _, batch := range s.Chain.Batches {
 			if req.BatchID != "" && batch.ID == strings.ToLower(req.BatchID) {
-				copy(bid[:], mustHex(batch.ID)); found = true; break
+				copy(bid[:], mustHex(batch.ID))
+				found = true
+				break
 			}
 			if req.Label != "" && batch.Label == req.Label {
-				copy(bid[:], mustHex(batch.ID)); found = true; break
+				copy(bid[:], mustHex(batch.ID))
+				found = true
+				break
 			}
 		}
 		if !found {
@@ -338,24 +340,24 @@ func mustHex(s string) []byte {
 
 // unitState — ответ для покупателя (тот же JSON, что рендерит web-checker).
 type unitState struct {
-	UnitID     string   `json:"unit_id"`
-	Found      bool     `json:"found"`
-	Status     string   `json:"status"` // issued | redeemed | unknown
-	RedeemedAt int64    `json:"redeemed_at,omitempty"`
-	BatchID    string   `json:"batch_id,omitempty"`
-	BatchRoot  string   `json:"batch_root,omitempty"`
+	UnitID     string `json:"unit_id"`
+	Found      bool   `json:"found"`
+	Status     string `json:"status"` // issued | redeemed | unknown
+	RedeemedAt int64  `json:"redeemed_at,omitempty"`
+	BatchID    string `json:"batch_id,omitempty"`
+	BatchRoot  string `json:"batch_root,omitempty"`
 	// Метаданные партии (те же поля, что задаёт batch-studio при выпуске):
-	Item             string `json:"item,omitempty"`
-	IssueAddress     string `json:"issue_address,omitempty"`
-	RecipientName    string `json:"recipient_name,omitempty"`
-	RecipientAddress string `json:"recipient_address,omitempty"`
-	ScansTotal int      `json:"scans_total"`
-	Scans24h   int      `json:"scans_24h"`
-	RiskScore  int      `json:"risk_score"`
-	Flags      []string `json:"flags"`
-	Message    string   `json:"message"`
-	Custody    map[string]any `json:"custody,omitempty"`
-	BatchAnchor *BatchSeal `json:"batch_anchor,omitempty"` // «запечатано в L1»
+	Item             string         `json:"item,omitempty"`
+	IssueAddress     string         `json:"issue_address,omitempty"`
+	RecipientName    string         `json:"recipient_name,omitempty"`
+	RecipientAddress string         `json:"recipient_address,omitempty"`
+	ScansTotal       int            `json:"scans_total"`
+	Scans24h         int            `json:"scans_24h"`
+	RiskScore        int            `json:"risk_score"`
+	Flags            []string       `json:"flags"`
+	Message          string         `json:"message"`
+	Custody          map[string]any `json:"custody,omitempty"`
+	BatchAnchor      *BatchSeal     `json:"batch_anchor,omitempty"` // «запечатано в L1»
 }
 
 // BatchSeal — привязка партии к чекпоинту L1 (первое включение batch_root
@@ -419,7 +421,7 @@ func (s *Server) unitState(id string, now int64) unitState {
 				zone = bc.Zone
 				cust["zone"] = map[string]any{
 					"dealer_id": bc.Zone.DealerID, "name": bc.Zone.Name,
-					"names": bc.Zone.Names,
+					"names":   bc.Zone.Names,
 					"country": bc.Zone.Country, "lat": bc.Zone.Lat,
 					"lon": bc.Zone.Lon, "radius_km": bc.Zone.RadiusKm,
 				}
@@ -625,13 +627,72 @@ func (s *Server) handleBatch(w http.ResponseWriter, r *http.Request) {
 	resp := map[string]any{
 		"ok": true, "batch_id": id, "batch_root": s.Chain.BatchRootHex(id),
 		"label": b.Label, "item": b.Item, "units": len(b.Units),
-		"issue_address": b.IssueAddress,
+		"issue_address":  b.IssueAddress,
 		"recipient_name": b.RecipientName, "recipient_address": b.RecipientAddress,
 	}
 	if seal, ok := s.Seals[id]; ok {
 		resp["anchor"] = seal
 	}
 	writeJSON(w, resp)
+}
+
+// handleBatchFinance — товарное состояние партии для финансового контура:
+// счётчики погашений, текущая custody и список погашенных единиц с
+// гео-принадлежностью. Служит источником истины для эскроу/траншей/
+// ретро-бонусов (см. services/finance, docs/FINANCE_MVP_RU.md).
+func (s *Server) handleBatchFinance(w http.ResponseWriter, r *http.Request) {
+	id := strings.ToLower(r.PathValue("id"))
+	b, ok := s.Chain.Batches[id]
+	if !ok {
+		writeJSON(w, httpResp{OK: false, Error: "BATCH_NOT_FOUND", Message: "Партия не найдена."}, 404)
+		return
+	}
+	type redemption struct {
+		UnitID  string `json:"unit_id"`
+		TS      int64  `json:"ts"`
+		Holder  string `json:"holder"`
+		Country string `json:"country"`
+	}
+	reds := make([]redemption, 0, len(b.SpentAt))
+	for unitID, ts := range b.SpentAt {
+		holder, country := "", ""
+		if bc, ok := s.Custody.HolderForUnit(unitID, batchKey(id)); ok {
+			holder = bc.Holder
+			if bc.Zone != nil {
+				country = bc.Zone.Country
+			}
+		}
+		reds = append(reds, redemption{
+			UnitID: hex.EncodeToString(unitID[:]), TS: ts,
+			Holder: holder, Country: country,
+		})
+	}
+	sort.Slice(reds, func(i, j int) bool { return reds[i].TS < reds[j].TS })
+	resp := map[string]any{
+		"ok": true, "batch_id": id, "label": b.Label, "item": b.Item,
+		"units_total": len(b.Units), "units_redeemed": len(b.SpentAt),
+		"redemptions": reds,
+	}
+	if bc, ok := s.Custody.ByBatch(batchKey(id)); ok {
+		cust := map[string]any{"holder": bc.Holder, "since_ts": bc.LastChange}
+		if bc.Zone != nil {
+			cust["zone"] = bc.Zone.DealerID
+			cust["zone_name"] = bc.Zone.Name
+			cust["country"] = bc.Zone.Country
+		}
+		resp["custody"] = cust
+	}
+	writeJSON(w, resp)
+}
+
+// batchKey — hex batch_id → [32]byte (для custody-реестра).
+func batchKey(hexID string) [32]byte {
+	var k [32]byte
+	raw, err := hex.DecodeString(hexID)
+	if err == nil && len(raw) == 32 {
+		copy(k[:], raw)
+	}
+	return k
 }
 
 // handleUnitByCode — поиск unit_id по секретному коду (для глубоких ссылок

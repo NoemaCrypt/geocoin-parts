@@ -88,6 +88,7 @@ GeoCoin website; the choice is remembered in `localStorage`.
 | POST | `/api/scan` | record a scan `{unit_id, lat, lon, ts?, source?}` |
 | POST | `/api/redeem` | redemption `{unit_id, claim_code, vin?}` |
 | POST | `/api/custody/transfer` | batch transfer "Factory → Dealer" with a geofence |
+| GET | `/api/batch/{id}/finance` | finance contour source: redemption counters, custody, per-unit redemption list (see `docs/FINANCE_MVP_RU.md`) |
 | GET | `/api/unit/{id}/proof` | Merkle proof against `batch_root` |
 
 Risk engine (a secondary layer on top of the hash core): geo-velocity
@@ -179,6 +180,7 @@ protection).
 | `libs/merkle/` | Общий Merkle-модуль: потоковая редукция, canonical-паринг, пруфы, тесты |
 | `services/provisioning/` | Потоковый генератор батчей: unit_id + claim_code (Base58), batch_root |
 | `services/backend/` | Verification backend: API проверки/сканов/погашения, risk engine, custody, якорение в L1, web-checker |
+| `services/finance/` | Финансовый контур (демо-MVP): эскроу DvP, рассрочка с траншами по выбытию, ретро-бонусы, журнал двойной записи, панель завода, settlement-отчёты — [docs/FINANCE_MVP_RU.md](docs/FINANCE_MVP_RU.md) |
 | `services/labelgen/` | Тиражный профиль печати: этикетки PDF/SVG (открытый QR + скретч-зона), print-manifest |
 | `tools/falcon-signer/` | C++ подпись Falcon-512 для транзакций L1 (линкуется к стат. библиотекам GeoCoin) |
 | `scripts/` | Bootstrap ноды, демо-циклы, печать этикеток |
@@ -214,6 +216,7 @@ Web-checker: `http://127.0.0.1:8087/` — проверка товара, пут�
 | POST | `/api/scan` | фиксация скана `{unit_id, lat, lon, ts?, source?}` |
 | POST | `/api/redeem` | погашение `{unit_id, claim_code, vin?}` |
 | POST | `/api/custody/transfer` | передача партии «Завод → Дилер» с геозоной |
+| GET | `/api/batch/{id}/finance` | источник для финансового контура: счётчики погашений, custody, список погашений (см. `docs/FINANCE_MVP_RU.md`) |
 | GET | `/api/unit/{id}/proof` | Merkle-пруф против `batch_root` |
 
 Risk engine (дополнительный слой поверх хэш-основы): гео-скор 900 км/ч,

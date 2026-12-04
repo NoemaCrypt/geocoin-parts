@@ -39,3 +39,8 @@ tools/falcon-signer/falcon-signer
 
 # batch-studio GUI binaries (rebuild via go build, see PROGRESS_MEMO)
 tools/batch-studio/bin/
+
+# Finance contour demo run state (contains provisioning secrets!)
+fin-demo/
+bin-demo/
+services/finance/bin/

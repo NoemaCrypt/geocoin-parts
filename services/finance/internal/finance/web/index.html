@@ -1,0 +1,499 @@
+<!DOCTYPE html>
+<html lang="ru" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GeoCoin Parts — Финансовый контур</title>
+<style>
+  @font-face { font-family: "Manrope Variable"; src: url(/assets/manrope-cyrillic-wght-normal.woff2) format("woff2"); font-weight: 200 800; unicode-range: U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116; font-display: swap; }
+  @font-face { font-family: "Manrope Variable"; src: url(/assets/manrope-latin-wght-normal.woff2) format("woff2"); font-weight: 200 800; unicode-range: U+0000-00FF, U+0131, U+0152-0153; font-display: swap; }
+  @font-face { font-family: "Oswald Variable"; src: url(/assets/oswald-cyrillic-wght-normal.woff2) format("woff2"); font-weight: 200 700; unicode-range: U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116; font-display: swap; }
+  @font-face { font-family: "Oswald Variable"; src: url(/assets/oswald-latin-wght-normal.woff2) format("woff2"); font-weight: 200 700; unicode-range: U+0000-00FF; font-display: swap; }
+  @font-face { font-family: "JetBrains Mono Variable"; src: url(/assets/jetbrains-mono-cyrillic-wght-normal.woff2) format("woff2"); font-weight: 100 800; unicode-range: U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116; font-display: swap; }
+  @font-face { font-family: "JetBrains Mono Variable"; src: url(/assets/jetbrains-mono-latin-wght-normal.woff2) format("woff2"); font-weight: 100 800; unicode-range: U+0000-00FF; font-display: swap; }
+
+  :root {
+    color-scheme: dark;
+    --page: #080b10;
+    --page-alt: #111722;
+    --surface: rgba(7, 10, 15, 0.77);
+    --surface-strong: rgba(13, 18, 26, 0.94);
+    --field: rgba(8, 12, 18, 0.88);
+    --text: #f8ebd0;
+    --text-strong: #fff5de;
+    --muted: #b8c0cc;
+    --muted-soft: #87919f;
+    --gold: #d6a84f;
+    --gold-bright: #f0c975;
+    --gold-soft: rgba(214, 168, 79, 0.38);
+    --gold-faint: rgba(214, 168, 79, 0.14);
+    --border: rgba(214, 168, 79, 0.62);
+    --border-light: rgba(255, 243, 205, 0.7);
+    --blue: #6680eb;
+    --blue-strong: #3757c6;
+    --danger: #e05252;
+    --danger-soft: rgba(224, 82, 82, 0.16);
+    --warn-soft: rgba(255, 193, 7, 0.12);
+    --ok-soft: rgba(76, 175, 80, 0.14);
+    --ok: #4caf50;
+    --shadow: rgba(0, 0, 0, 0.6);
+    --font-ui: "Manrope Variable", Manrope, Inter, "Segoe UI", sans-serif;
+    --font-display: "Oswald Variable", "Arial Narrow", sans-serif;
+    --font-mono: "JetBrains Mono Variable", "JetBrains Mono", Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--page); color: var(--text);
+    font-family: var(--font-ui); font-size: 15px; font-weight: 480; line-height: 1.6;
+    background-image: radial-gradient(1200px 500px at 70% -10%, rgba(214,168,79,0.07), transparent 60%);
+  }
+  .wrap { max-width: 1180px; margin: 0 auto; padding: 0 22px 60px; }
+  header.site {
+    display: flex; align-items: center; gap: 14px; padding: 18px 0 14px;
+    border-bottom: 1px solid var(--gold-soft);
+  }
+  .brand { display: inline-flex; align-items: center; gap: 12px; color: var(--text-strong); font-family: var(--font-display); font-size: 24px; font-weight: 650; letter-spacing: -0.02em; }
+  .brand img { width: 38px; height: 38px; }
+  .brand small { display: block; font-family: var(--font-ui); font-size: 11px; font-weight: 700; letter-spacing: 0.14em; color: var(--gold-bright); text-transform: uppercase; margin-top: 2px; }
+  .badge { border: 1px solid var(--border); color: var(--gold-bright); font-family: var(--font-mono); font-size: 10.5px; letter-spacing: 0.08em; text-transform: uppercase; padding: 5px 10px; clip-path: polygon(0 0, calc(100% - 7px) 0, 100% 7px, 100% 100%, 7px 100%, 0 calc(100% - 7px)); background: var(--gold-faint); }
+  .badge.gray { color: var(--muted); border-color: rgba(184,192,204,0.4); background: rgba(184,192,204,0.08); }
+  .badge.demo { color: #ffd54f; border-color: rgba(255,213,79,0.6); background: var(--warn-soft); }
+
+  nav.tabs { display: flex; gap: 6px; margin: 16px 0 20px; flex-wrap: wrap; }
+  nav.tabs button {
+    border: 1px solid var(--border); background: transparent; color: var(--text);
+    font-family: var(--font-mono); font-size: 12px; font-weight: 700; letter-spacing: 0.08em;
+    text-transform: uppercase; padding: 9px 16px; cursor: pointer;
+    clip-path: polygon(0 0, calc(100% - 7px) 0, 100% 7px, 100% 100%, 7px 100%, 0 calc(100% - 7px));
+  }
+  nav.tabs button.active { background: var(--gold); color: #080b10; border-color: var(--gold); }
+  nav.tabs button:hover:not(.active) { border-color: var(--border-light); color: var(--text-strong); }
+
+  .panel { background: var(--surface); border: 1px solid var(--gold-soft); padding: 18px; margin-bottom: 16px; clip-path: polygon(14px 0, 100% 0, 100% calc(100% - 14px), calc(100% - 14px) 100%, 0 100%, 0 14px); }
+  .panel h2 { margin: 0 0 4px; color: var(--text-strong); font-family: var(--font-display); font-size: 20px; font-weight: 600; }
+  .panel .hint { color: var(--muted-soft); font-family: var(--font-mono); font-size: 10.5px; letter-spacing: 0.1em; text-transform: uppercase; margin-bottom: 14px; }
+
+  .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; margin-bottom: 16px; }
+  .kpi { background: var(--surface-strong); border: 1px solid var(--gold-soft); padding: 14px 16px; clip-path: polygon(0 0, calc(100% - 9px) 0, 100% 9px, 100% 100%, 9px 100%, 0 calc(100% - 9px)); }
+  .kpi .t { color: var(--muted-soft); font-family: var(--font-mono); font-size: 10px; letter-spacing: 0.14em; text-transform: uppercase; }
+  .kpi .v { color: var(--text-strong); font-family: var(--font-mono); font-size: 24px; font-weight: 700; margin-top: 6px; }
+  .kpi .s { color: var(--muted-soft); font-size: 11.5px; margin-top: 4px; }
+  .kpi.gold .v { color: var(--gold-bright); }
+  .kpi.ok .v { color: #7bd47f; }
+  .kpi.danger .v { color: #ef8080; }
+
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th { color: var(--muted); font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--gold-soft); }
+  td { padding: 8px 10px; border-bottom: 1px solid rgba(214,168,79,0.14); vertical-align: top; }
+  td.mono, .mono { font-family: var(--font-mono); font-size: 12.5px; }
+  tr:hover td { background: rgba(214,168,79,0.05); }
+
+  .chip { display: inline-block; padding: 3px 10px; font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; border: 1px solid; clip-path: polygon(0 0, calc(100% - 6px) 0, 100% 6px, 100% 100%, 6px 100%, 0 calc(100% - 6px)); }
+  .chip.gold { color: var(--gold-bright); border-color: var(--border); background: var(--gold-faint); }
+  .chip.ok { color: #7bd47f; border-color: rgba(76,175,80,0.5); background: var(--ok-soft); }
+  .chip.warn { color: #ffd54f; border-color: rgba(255,193,7,0.5); background: var(--warn-soft); }
+  .chip.danger { color: #ef8080; border-color: rgba(224,82,82,0.5); background: var(--danger-soft); }
+  .chip.blue { color: #9db3f5; border-color: rgba(102,128,235,0.5); background: rgba(102,128,235,0.12); }
+
+  button.act { border: 1px solid var(--border); background: transparent; color: var(--gold-bright); font-family: var(--font-mono); font-size: 11.5px; font-weight: 700; letter-spacing: 0.06em; padding: 8px 14px; cursor: pointer; text-transform: uppercase; clip-path: polygon(0 0, calc(100% - 7px) 0, 100% 7px, 100% 100%, 7px 100%, 0 calc(100% - 7px)); }
+  button.act.primary { background: var(--gold); color: #080b10; border-color: var(--gold); }
+  button.act.primary:hover { background: var(--gold-bright); }
+  button.act:hover:not(.primary) { border-color: var(--border-light); }
+  button.act:disabled { opacity: 0.4; cursor: not-allowed; }
+  button.act.red { color: #ef8080; border-color: rgba(224,82,82,0.5); }
+
+  .contract { border: 1px solid rgba(214,168,79,0.3); background: var(--surface-strong); padding: 16px; margin-bottom: 14px; clip-path: polygon(10px 0, 100% 0, 100% calc(100% - 10px), calc(100% - 10px) 100%, 0 100%, 0 10px); }
+  .contract .head { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; margin-bottom: 6px; }
+  .contract .id { color: var(--gold-bright); font-family: var(--font-mono); font-size: 14px; font-weight: 700; }
+  .contract .title { color: var(--text-strong); font-weight: 700; }
+  .contract .sub { color: var(--muted-soft); font-size: 12.5px; margin-bottom: 10px; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  @media (max-width: 860px) { .grid2 { grid-template-columns: 1fr; } }
+
+  .timeline { display: flex; gap: 4px; margin: 10px 0; }
+  .timeline .step { flex: 1; text-align: center; font-family: var(--font-mono); font-size: 9.5px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted-soft); padding-top: 6px; border-top: 3px solid rgba(214,168,79,0.2); }
+  .timeline .step.done { color: var(--gold-bright); border-top-color: var(--gold); }
+  .timeline .step.now { color: #080b10; background: var(--gold-bright); border-top-color: var(--gold-bright); padding-bottom: 2px; }
+
+  .bar { height: 12px; background: var(--field); border: 1px solid var(--gold-soft); margin: 8px 0; position: relative; }
+  .bar .fill { height: 100%; background: linear-gradient(90deg, var(--gold), var(--gold-bright)); }
+  .bar .thresh { position: absolute; top: -4px; bottom: -4px; width: 2px; background: rgba(255,243,205,0.5); }
+  .bar .lbl { position: absolute; top: -18px; font-family: var(--font-mono); font-size: 9px; color: var(--muted-soft); }
+
+  .field { width: 100%; padding: 11px 12px; border: 1px solid var(--border); background: var(--field); color: var(--text-strong); font-family: var(--font-mono); font-size: 13px; margin-bottom: 10px; }
+  .field:focus { outline: none; border-color: var(--border-light); }
+  label.fl { display: block; color: var(--muted); font-family: var(--font-mono); font-size: 10px; letter-spacing: 0.1em; text-transform: uppercase; margin: 6px 0 4px; }
+  details.form { border: 1px dashed var(--gold-soft); padding: 12px 14px; margin-bottom: 14px; }
+  details.form summary { color: var(--gold-bright); font-family: var(--font-mono); font-size: 11.5px; letter-spacing: 0.1em; text-transform: uppercase; cursor: pointer; }
+  .frow { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; }
+
+  .demo-bar { border: 1px solid rgba(255,213,79,0.5); background: var(--warn-soft); padding: 12px 14px; margin-bottom: 16px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  .demo-bar .t { color: #ffd54f; font-family: var(--font-mono); font-size: 11px; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; }
+  .toast { position: fixed; right: 18px; bottom: 18px; background: var(--surface-strong); border: 1px solid var(--border); color: var(--text-strong); padding: 12px 16px; font-family: var(--font-mono); font-size: 12px; max-width: 420px; clip-path: polygon(0 0, calc(100% - 8px) 0, 100% 8px, 100% 100%, 8px 100%, 0 calc(100% - 8px)); box-shadow: 0 6px 24px var(--shadow); opacity: 0; transition: opacity .25s; }
+  .toast.show { opacity: 1; }
+  .toast.err { border-color: rgba(224,82,82,0.6); color: #ef8080; }
+  .muted { color: var(--muted-soft); }
+  .footer { color: var(--muted-soft); font-family: var(--font-mono); font-size: 10.5px; letter-spacing: 0.1em; text-transform: uppercase; margin-top: 26px; }
+  .root { word-break: break-all; color: var(--gold-bright); font-family: var(--font-mono); font-size: 11.5px; }
+  .empty { color: var(--muted-soft); font-size: 13px; padding: 10px 0; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="site">
+    <div class="brand">
+      <img src="/assets/geocoin-mark.png" alt="GeoCoin">
+      <span>GeoCoin Parts<span class="muted" style="font-weight:480"> · </span>Финансовый контур
+        <small>Escrow · Installments · Retro-bonuses</small></span>
+    </div>
+    <span style="margin-left:auto" class="badge gray" id="src-badge">источник</span>
+    <span class="badge demo" id="demo-badge" style="display:none">demo</span>
+  </header>
+
+  <div class="demo-bar" id="demo-bar" style="display:none">
+    <span class="t">Демо-симуляция</span>
+    <button class="act" onclick="demoTransfer()">Приёмка партии дистрибьютором</button>
+    <button class="act" onclick="demoRedeem(40,'BY')">+40 погашений (BY)</button>
+    <button class="act red" onclick="demoRedeem(10,'PL')">+10 серых (PL)</button>
+    <button class="act" onclick="checkpoint()">Чекпоинт контура</button>
+    <span class="muted" style="font-size:11px">партия DEMO-LOT-0001 · 240 уп.</span>
+  </div>
+
+  <nav class="tabs" id="tabs">
+    <button data-tab="dash" class="active">Обзор</button>
+    <button data-tab="escrow">Эскроу</button>
+    <button data-tab="installment">Рассрочка</button>
+    <button data-tab="bonus">Ретро-бонусы</button>
+    <button data-tab="ledger">Журнал</button>
+    <button data-tab="reports">Отчёты</button>
+  </nav>
+
+  <main>
+    <section id="tab-dash">
+      <div class="kpis" id="kpis"></div>
+      <div class="panel">
+        <h2>Балансы контура</h2>
+        <div class="hint">двойная запись · счёт | валюта</div>
+        <table id="balances"><thead><tr><th>Счёт</th><th>Валюта</th><th style="text-align:right">Баланс</th></tr></thead><tbody></tbody></table>
+      </div>
+      <div class="panel">
+        <h2>Последние проводки</h2>
+        <div class="hint">журнал расчётов · хеш-цепочка</div>
+        <div id="ledger-short"></div>
+      </div>
+      <div class="panel">
+        <h2>Чекпоинты контура</h2>
+        <div class="hint">в проде — чекпоинт финансового сайдчейна (SCP2, policy 2/2) · сейчас демо-журнал</div>
+        <div id="checkpoints"><div class="empty">Чекпоинтов пока нет — кнопка «Чекпоинт контура» в демо-панели или POST /api/finance/checkpoint.</div></div>
+        <div class="hint" style="margin-top:12px">Текущий корень журнала</div>
+        <div class="root" id="ledger-root">—</div>
+      </div>
+    </section>
+
+    <section id="tab-escrow" hidden>
+      <details class="form">
+        <summary>+ Новый эскроу-договор (Delivery-vs-Payment)</summary>
+        <div style="margin-top:12px">
+          <div class="frow">
+            <div><label class="fl">Партия (batch_id)</label><input class="field" id="esc-batch" value="DEMO-LOT-0001"></div>
+            <div><label class="fl">Сумма, мажорные</label><input class="field" id="esc-sum" value="4800000"></div>
+            <div><label class="fl">Валюта</label><input class="field" id="esc-cur" value="RUB"></div>
+          </div>
+          <div class="frow">
+            <div><label class="fl">Производитель</label><input class="field" id="esc-mfr" value="АО «ФармЗавод»"></div>
+            <div><label class="fl">Дистрибьютор</label><input class="field" id="esc-dist" value="АО «ФармДистр»"></div>
+          </div>
+          <div class="frow">
+            <div><label class="fl">Геозона: dealer_id</label><input class="field" id="esc-zone-id" value="dist-minsk"></div>
+            <div><label class="fl">Геозона: название</label><input class="field" id="esc-zone-name" value="Минск"></div>
+            <div><label class="fl">Геозона: страна</label><input class="field" id="esc-zone-cc" value="BY"></div>
+          </div>
+          <button class="act primary" onclick="createEscrow()">Создать эскроу</button>
+          <span class="muted" style="font-size:12px"> Приёмка = custody-перевод партии в геозону дистрибьютора в учётном контуре.</span>
+        </div>
+      </details>
+      <div id="escrow-list"></div>
+    </section>
+
+    <section id="tab-installment" hidden>
+      <details class="form">
+        <summary>+ Новая рассрочка (транши по подтверждённому выбытию)</summary>
+        <div style="margin-top:12px">
+          <div class="frow">
+            <div><label class="fl">Партия (batch_id)</label><input class="field" id="ins-batch" value="DEMO-LOT-0001"></div>
+            <div><label class="fl">Сумма, мажорные</label><input class="field" id="ins-sum" value="2400000"></div>
+            <div><label class="fl">Срок, дней</label><input class="field" id="ins-term" value="90"></div>
+            <div><label class="fl">Валюта</label><input class="field" id="ins-cur" value="RUB"></div>
+          </div>
+          <div class="frow">
+            <div><label class="fl">Производитель</label><input class="field" id="ins-mfr" value="АО «ФармЗавод»"></div>
+            <div><label class="fl">Дистрибьютор</label><input class="field" id="ins-dist" value="АО «ФармДистр»"></div>
+            <div><label class="fl">Геозона: dealer_id</label><input class="field" id="ins-zone-id" value="dist-minsk"></div>
+          </div>
+          <label class="fl">Транши: порог выбытия → доля суммы (сумма долей = 100%)</label>
+          <div class="frow">
+            <div><input class="field" id="ins-t0" value="25 → 30"></div>
+            <div><input class="field" id="ins-t1" value="50 → 30"></div>
+            <div><input class="field" id="ins-t2" value="75 → 40"></div>
+          </div>
+          <button class="act primary" onclick="createInstallment()">Создать рассрочку</button>
+        </div>
+      </details>
+      <div id="installment-list"></div>
+    </section>
+
+    <section id="tab-bonus" hidden>
+      <details class="form">
+        <summary>+ Новый договор ретро-бонусов (пул + геозоны)</summary>
+        <div style="margin-top:12px">
+          <div class="frow">
+            <div><label class="fl">Партия (batch_id)</label><input class="field" id="bon-batch" value="DEMO-LOT-0001"></div>
+            <div><label class="fl">Пул бонусов, мажорные</label><input class="field" id="bon-pool" value="240000"></div>
+            <div><label class="fl">Валюта</label><input class="field" id="bon-cur" value="RUB"></div>
+          </div>
+          <div class="frow">
+            <div><label class="fl">Аптечная сеть (chain_id)</label><input class="field" id="bon-chain" value="pharm-minsk-north"></div>
+            <div><label class="fl">Название сети</label><input class="field" id="bon-chain-name" value="Аптеки «Здоровье»"></div>
+            <div><label class="fl">Разрешённые страны</label><input class="field" id="bon-cc" value="BY"></div>
+          </div>
+          <button class="act primary" onclick="createBonus()">Создать договор</button>
+          <span class="muted" style="font-size:12px"> Бонус за единицу = пул / упаковок. Начисление только за погашения в разрешённых странах.</span>
+        </div>
+      </details>
+      <div id="bonus-list"></div>
+    </section>
+
+    <section id="tab-ledger" hidden>
+      <div class="panel">
+        <h2>Журнал расчётов</h2>
+        <div class="hint">все проводки контура · последние 30 · корень: <span class="root" id="ledger-root2">—</span></div>
+        <div id="ledger-full"></div>
+      </div>
+    </section>
+
+    <section id="tab-reports" hidden>
+      <div class="panel">
+        <h2>Settlement-отчёты</h2>
+        <div class="hint">основания для платежа вне контура · JSON для ERP · CSV для бухгалтерии</div>
+        <table id="reports-t"><thead><tr><th>Отчёт</th><th>Договор</th><th>Тип</th><th style="text-align:right">Сумма</th><th></th></tr></thead><tbody></tbody></table>
+        <div class="empty" id="reports-empty" style="display:none">Отчётов пока нет — они создаются при выплатах (эскроу, транш, бонусы).</div>
+      </div>
+    </section>
+  </main>
+
+  <div class="footer">GeoCoin Parts · финансовый контур (демо для B2B-презентации) · учётный контур: <span id="src-foot">—</span></div>
+</div>
+<div class="toast" id="toast"></div>
+
+<script>
+'use strict';
+let STATE = null;
+let tab = 'dash';
+
+const $ = (id) => document.getElementById(id);
+const CUR = {};
+const money = (m, cur) => {
+  const neg = m < 0; const abs = Math.abs(m);
+  const major = Math.floor(abs / 100), minor = String(abs % 100).padStart(2, '0');
+  const s = major.toString().replace(/\B(?=(\d{3})+(?!\d))/g, '\u00A0') + ',' + minor;
+  return (neg ? '−' : '') + s + ' ' + (CUR[cur] || cur || '');
+};
+const ts2str = (ts) => ts ? new Date(ts * 1000).toLocaleTimeString('ru-RU') + ', ' + new Date(ts * 1000).toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit' }) : '—';
+
+const STATUS_CHIP = {
+  draft: ['gold', 'создан'], locked: ['blue', 'депозит заблокирован'], accepted: ['warn', 'принят'],
+  released: ['ok', 'выплачен'], cancelled: ['danger', 'отменён'], active: ['gold', 'в работе'],
+  completed: ['ok', 'завершён'], closed: ['ok', 'закрыт'],
+};
+const TRANCHE_CHIP = { pending: ['gold', 'план'], payable: ['warn', 'к выплате'], settled: ['ok', 'оплачен'] };
+
+function toast(msg, isErr) {
+  const t = $('toast');
+  t.textContent = msg;
+  t.classList.toggle('err', !!isErr);
+  t.classList.add('show');
+  clearTimeout(t._h);
+  t._h = setTimeout(() => t.classList.remove('show'), 4200);
+}
+
+async function api(path, body) {
+  const opt = body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {};
+  const r = await fetch(path, opt);
+  const j = await r.json().catch(() => ({ ok: false, message: 'HTTP ' + r.status }));
+  if (!j.ok) throw new Error(j.message || j.error || 'HTTP ' + r.status);
+  return j;
+}
+
+async function refresh() {
+  try { STATE = await api('/api/finance/state'); render(); }
+  catch (e) { toast('Ошибка связи с контуром: ' + e.message, true); }
+}
+
+function chip(cls, text) { return `<span class="chip ${cls}">${text}</span>`; }
+
+function render() {
+  if (!STATE) return;
+  $('src-badge').textContent = STATE.source;
+  $('src-foot').textContent = STATE.source;
+  $('demo-badge').style.display = STATE.demo ? '' : 'none';
+  $('demo-bar').style.display = STATE.demo ? '' : 'none';
+  $('ledger-root').textContent = STATE.ledger_root;
+  $('ledger-root2').textContent = STATE.ledger_root;
+
+  // KPI
+  const k = STATE.kpi;
+  $('kpis').innerHTML = `
+    <div class="kpi gold"><div class="t">Эскроу под защитой</div><div class="v">${money(k.escrow_locked, '')}</div><div class="s">заблокированные депозиты дистрибьюторов</div></div>
+    <div class="kpi"><div class="t">К выплате сейчас</div><div class="v">${money(k.payable_now, '')}</div><div class="s">транши рассрочек, ожидавшие порога</div></div>
+    <div class="kpi ok"><div class="t">Бонусы начислены</div><div class="v">${money(k.bonuses_accrued, '')}</div><div class="s">ретро-бонусы по подтверждённым погашениям</div></div>
+    <div class="kpi ${k.blocked_units ? 'danger' : ''}"><div class="t">Серые погашения</div><div class="v">${k.blocked_units}</div><div class="s">вне разрешённых стран — без начислений</div></div>`;
+
+  // balances
+  const bb = $('balances').querySelector('tbody');
+  const rows = Object.entries(STATE.balances || {}).sort();
+  bb.innerHTML = rows.length ? rows.map(([key, v]) => {
+    const [acc, cur] = key.split('|');
+    return `<tr><td class="mono">${acc}</td><td class="mono">${cur}</td><td class="mono" style="text-align:right;${v < 0 ? 'color:var(--muted-soft)' : ''}">${money(v, cur)}</td></tr>`;
+  }).join('') : '<tr><td colspan="3" class="empty">Проводок пока нет</td></tr>';
+
+  // ledger
+  const led = (list) => !list || !list.length ? '<div class="empty">Проводок пока нет</div>' : `
+    <table><thead><tr><th>#</th><th>Время</th><th>Тип</th><th>Дебет → Кредит</th><th style="text-align:right">Сумма</th><th>Основание</th></tr></thead><tbody>
+    ${list.map(e => `<tr><td class="mono">${e.seq}</td><td class="mono">${ts2str(e.ts)}</td><td class="mono">${e.kind}</td><td class="mono">${e.debit} → ${e.credit}</td><td class="mono" style="text-align:right">${money(e.amount, e.currency)}</td><td class="muted" style="font-size:12px">${e.note || ''}</td></tr>`).join('')}
+    </tbody></table>`;
+  $('ledger-short').innerHTML = led(STATE.ledger_tail);
+  $('ledger-full').innerHTML = led(STATE.ledger_tail);
+
+  // checkpoints
+  const cps = STATE.checkpoints || [];
+  $('checkpoints').innerHTML = cps.length ? `<table><thead><tr><th>Высота</th><th>Время</th><th>Записей</th><th>Корень</th><th>Тип</th></tr></thead><tbody>
+    ${cps.map(c => `<tr><td class="mono">#${c.height}</td><td class="mono">${ts2str(c.ts)}</td><td class="mono">${c.entries}</td><td class="mono root">${c.root}</td><td>${chip(c.kind === 'demo' ? 'gold' : 'ok', c.kind)}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">Чекпоинтов пока нет.</div>';
+
+  // lists
+  const all = STATE.contracts || [];
+  $('escrow-list').innerHTML = all.filter(c => c.kind === 'escrow').map(escrowCard).join('') || '<div class="empty">Эскроу-договоров нет — создайте выше или через API.</div>';
+  $('installment-list').innerHTML = all.filter(c => c.kind === 'installment').map(insCard).join('') || '<div class="empty">Рассрочек нет.</div>';
+  $('bonus-list').innerHTML = all.filter(c => c.kind === 'bonus').map(bonCard).join('') || '<div class="empty">Договоров бонусов нет.</div>';
+
+  // reports
+  const reps = STATE.reports || [];
+  const rt = $('reports-t').querySelector('tbody');
+  rt.innerHTML = reps.map(r => `<tr><td class="mono">${r.report_id}</td><td class="mono">${r.contract}</td><td>${chip('blue', r.kind)}</td><td class="mono" style="text-align:right">${r.total_major} ${r.currency}</td><td style="text-align:right"><a class="chip gold" style="text-decoration:none" href="${r.json}">JSON</a> <a class="chip gold" style="text-decoration:none" href="${r.csv}">CSV</a></td></tr>`).join('');
+  $('reports-empty').style.display = reps.length ? 'none' : '';
+}
+
+const partiesLine = (c) => `${c.manufacturer} → ${c.distributor}`;
+
+function escrowCard(c) {
+  const steps = ['депозит', 'отгрузка', 'приёмка', 'выплата'];
+  const idx = { draft: 0, locked: 1, accepted: 2, released: 3, cancelled: -1 }[c.status] ?? 0;
+  const tl = c.status === 'cancelled'
+    ? `<div class="timeline"><div class="step done" style="color:var(--danger);border-top-color:var(--danger)">отменён — депозит возвращён</div></div>`
+    : `<div class="timeline">${steps.map((s, i) => `<div class="step ${i < idx ? 'done' : ''} ${i === idx ? 'now' : ''}">${s}</div>`).join('')}</div>`;
+  const actions = [];
+  if (c.status === 'draft') actions.push(`<button class="act primary" onclick="escrowLock('${c.id}')">Зафиксировать депозит</button>`);
+  if (c.status === 'accepted' && !c.auto_release) actions.push(`<button class="act primary" onclick="escrowRelease('${c.id}')">Выплатить производителю</button>`);
+  if (c.status === 'draft' || c.status === 'locked' || c.status === 'accepted') actions.push(`<button class="act red" onclick="escrowCancel('${c.id}')">Отменить</button>`);
+  return `<div class="contract">
+    <div class="head"><span class="id">${c.id}</span><span class="title">Эскроу · ${money(c.sum, c.currency)}</span>${chip(...(STATUS_CHIP[c.status] || ['gold', c.status]))}<span class="badge gray">${c.auto_release ? 'auto-release' : 'ручная выплата'}</span></div>
+    <div class="sub">${partiesLine(c)} · партия ${c.batch_id} ${c.label ? '· ' + c.label : ''} · геозона приёмки: ${c.zone.name || c.zone.dealer_id} (${c.zone.country})</div>
+    ${tl}
+    <div class="sub muted">принято: ${c.accepted_at ? ts2str(c.accepted_at) : '—'} · выплачено: ${c.released_at ? ts2str(c.released_at) : '—'} · выбытие: ${c.units_redeemed || 0}/${c.units_total || '—'} уп.</div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap">${actions.join('')}</div>
+  </div>`;
+}
+
+function insCard(c) {
+  const share = c.units_total ? Math.round(100 * (c.units_redeemed || 0) / c.units_total) : 0;
+  const marks = c.tranches.map(t => t.redeem_pct ? `<div class="thresh" style="left:${t.redeem_pct}%"></div>` : '').join('');
+  const rows = c.tranches.map((t, i) => `<tr>
+    <td class="mono">${i + 1}</td>
+    <td class="mono">${t.redeem_pct ? t.redeem_pct + '% выбытия' : 'по сроку'}</td>
+    <td class="mono">${t.pay_pct}%</td>
+    <td class="mono">${t.amount ? money(t.amount, c.currency) : '—'}</td>
+    <td>${chip(...(TRANCHE_CHIP[t.status] || ['gold', t.status]))}${t.note ? `<div class="muted" style="font-size:11px">${t.note}</div>` : ''}</td>
+    <td style="text-align:right">${t.status === 'payable' ? `<button class="act primary" onclick="payTranche('${c.id}',${i})">Выплатить</button>` : (t.status === 'settled' ? ts2str(t.paid_at) : '')}</td>
+  </tr>`).join('');
+  const done = c.status === 'completed';
+  return `<div class="contract">
+    <div class="head"><span class="id">${c.id}</span><span class="title">Рассрочка · ${money(c.sum, c.currency)}</span>${chip(...(STATUS_CHIP[c.status] || ['gold', c.status]))}</div>
+    <div class="sub">${partiesLine(c)} · партия ${c.batch_id} · срок ${c.term_days || '—'} дн. ${c.due_at ? '· оплата до ' + new Date(c.due_at * 1000).toLocaleDateString('ru-RU') : ''}</div>
+    <div class="muted mono" style="font-size:11px">подтверждённое выбытие: ${c.units_redeemed || 0} / ${c.units_total || '—'} уп. (${share}%) · выплачено: ${money(c.paid_money || 0, c.currency)}</div>
+    <div class="bar"><div class="fill" style="width:${Math.min(share, 100)}%"></div>${marks}</div>
+    <table><thead><tr><th>Транш</th><th>Порог</th><th>Доля</th><th>Сумма</th><th>Статус</th><th style="text-align:right">Выплата</th></tr></thead><tbody>${rows}</tbody></table>
+    ${done ? '<div class="sub ok" style="color:#7bd47f;margin-top:8px">Все транши выплачены — договор закрыт.</div>' : ''}
+  </div>`;
+}
+
+function bonCard(c) {
+  const per = c.units_total ? Math.floor(c.pool / c.units_total) : 0;
+  return `<div class="contract">
+    <div class="head"><span class="id">${c.id}</span><span class="title">Ретро-бонусы · пул ${money(c.pool, c.currency)}</span>${chip(...(STATUS_CHIP[c.status] || ['gold', c.status]))}</div>
+    <div class="sub">${c.distributor} (${c.chain_id}) · партия ${c.batch_id} · бонус за упаковку: <b class="mono">${money(per, c.currency)}</b> · разрешённые страны: ${(c.allowed_countries || []).join(', ')}</div>
+    <div class="kpis" style="margin-top:10px">
+      <div class="kpi ok"><div class="t">Начислено</div><div class="v">${money(c.accrued_money || 0, c.currency)}</div><div class="s">по погашениям в разрешённых зонах</div></div>
+      <div class="kpi"><div class="t">Выплачено</div><div class="v">${money(c.paid_money || 0, c.currency)}</div><div class="s">settlement по факту</div></div>
+      <div class="kpi ${c.blocked_units ? 'danger' : ''}"><div class="t">Заблокировано</div><div class="v">${c.blocked_units || 0} уп.</div><div class="s">серый экспорт: ${money(c.blocked_money || 0, c.currency)} не начислено</div></div>
+    </div>
+    <div style="display:flex;gap:8px">${c.status === 'active' ? `<button class="act primary" onclick="bonusPayout('${c.id}')" ${(c.accrued_money || 0) <= 0 ? 'disabled' : ''}>Выплатить начисленное</button>` : ''}</div>
+  </div>`;
+}
+
+// ——— actions ———
+function escrowLock(id) { api(`/api/finance/escrow/${id}/lock`, {}).then(() => { toast(`Депозит ${id} заблокирован`); refresh(); }).catch(e => toast(e.message, true)); }
+function escrowRelease(id) { api(`/api/finance/escrow/${id}/release`, {}).then(() => { toast(`Выплата по ${id} проведена`); refresh(); }).catch(e => toast(e.message, true)); }
+function escrowCancel(id) { if (!confirm('Отменить эскроу ' + id + ' и вернуть депозит?')) return; api(`/api/finance/escrow/${id}/cancel`, { reason: 'отмена оператором' }).then(() => { toast('Эскроу отменён, депозит возвращён'); refresh(); }).catch(e => toast(e.message, true)); }
+function payTranche(id, n) { api(`/api/finance/installment/${id}/pay`, { tranche: n }).then(() => { toast(`Транш ${n + 1} выплачен, отчёт сформирован`); refresh(); }).catch(e => toast(e.message, true)); }
+function bonusPayout(id) { api(`/api/finance/bonus/${id}/payout`, {}).then(() => { toast('Бонусы выплачены, отчёт сформирован'); refresh(); }).catch(e => toast(e.message, true)); }
+function checkpoint() { api('/api/finance/checkpoint', {}).then(j => { toast('Чекпоинт #' + j.checkpoint.height + ' зафиксирован'); refresh(); }).catch(e => toast(e.message, true)); }
+function demoTransfer() { api('/api/finance/demo/transfer', { batch_id: 'DEMO-LOT-0001', holder: 'dist-minsk', zone: 'Минск', country: 'BY' }).then(() => { toast('Партия принята в геозоне dist-minsk (BY)'); setTimeout(refresh, 400); }).catch(e => toast(e.message, true)); }
+function demoRedeem(n, cc) { api('/api/finance/demo/redeem', { batch_id: 'DEMO-LOT-0001', count: n, country: cc }).then(j => { toast('Погашено ' + j.redeemed + ' уп. (' + cc + ')'); setTimeout(refresh, 400); }).catch(e => toast(e.message, true)); }
+
+function parseTranche(s) {
+  const m = s.split('→').map(x => x.trim());
+  return { redeem_pct: parseInt(m[0], 10) || 0, pay_pct: parseInt(m[1], 10) || 0 };
+}
+
+function createEscrow() {
+  const body = {
+    batch_id: $('esc-batch').value, sum_major: parseFloat($('esc-sum').value) || 0,
+    currency: $('esc-cur').value, manufacturer: $('esc-mfr').value, distributor: $('esc-dist').value,
+    zone: { dealer_id: $('esc-zone-id').value, name: $('esc-zone-name').value, country: $('esc-zone-cc').value },
+    auto_release: true,
+  };
+  api('/api/finance/escrow', body).then(j => { toast('Эскроу ' + j.contract.id + ' создан'); refresh(); }).catch(e => toast(e.message, true));
+}
+function createInstallment() {
+  const body = {
+    batch_id: $('ins-batch').value, sum_major: parseFloat($('ins-sum').value) || 0,
+    currency: $('ins-cur').value, manufacturer: $('ins-mfr').value, distributor: $('ins-dist').value,
+    zone: { dealer_id: $('ins-zone-id').value, name: $('ins-zone-id').value, country: 'BY' },
+    term_days: parseInt($('ins-term').value, 10) || 0,
+    tranches: [$('ins-t0').value, $('ins-t1').value, $('ins-t2').value].map(parseTranche).filter(t => t.pay_pct > 0),
+  };
+  api('/api/finance/installment', body).then(j => { toast('Рассрочка ' + j.contract.id + ' создана'); refresh(); }).catch(e => toast(e.message, true));
+}
+function createBonus() {
+  const body = {
+    batch_id: $('bon-batch').value, pool_major: parseFloat($('bon-pool').value) || 0,
+    currency: $('bon-cur').value, chain_id: $('bon-chain').value, chain_name: $('bon-chain-name').value,
+    allowed_countries: $('bon-cc').value.split(',').map(x => x.trim().toUpperCase()).filter(Boolean),
+    manufacturer: 'АО «ФармЗавод»',
+  };
+  api('/api/finance/bonus', body).then(j => { toast('Бонусный договор ' + j.contract.id + ' создан'); refresh(); }).catch(e => toast(e.message, true));
+}
+
+// tabs
+$('tabs').addEventListener('click', (ev) => {
+  const b = ev.target.closest('button');
+  if (!b) return;
+  tab = b.dataset.tab;
+  document.querySelectorAll('nav.tabs button').forEach(x => x.classList.toggle('active', x === b));
+  document.querySelectorAll('main section').forEach(s => s.hidden = s.id !== 'tab-' + tab);
+});
+
+refresh();
+setInterval(refresh, 3000);
+</script>
+</body>
+</html>
