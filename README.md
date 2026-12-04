@@ -65,6 +65,7 @@ The core protection is cryptographic, not behavioral:
 | `docs/BLOCKCHAIN_CAPABILITIES_RU.md` | L1 capabilities: NFT, sidechains, multi-signature |
 | `docs/CHECKPOINT_V3_ACTIVATION_RU.md` | Checkpoint v3 (registry metadata) activation plan — frozen until a coordinated network upgrade |
 | `docs/checker-screenshot.png` | Web checker screenshot |
+| `docs/finance-screenshot.png` | Finance contour panel screenshot (escrow / installments / bonuses, ledger) |
 | `schemas/` | Metadata schemas (`com.geocoin.parts.unit/v1`, custody/v1, canonical CBOR) |
 | `libs/merkle/` | Shared Merkle module: streaming reduction, canonical pairing, proofs, tests |
 | `services/provisioning/` | Streaming batch generator: unit_id + claim_code (Base58), batch_root |
@@ -113,6 +114,8 @@ mainnet client node.
   for batch `DEMO-LOT-0001`.
 
 ![GeoCoin Parts web checker](docs/checker-screenshot.png)
+
+![GeoCoin Parts finance contour panel — KPIs, contract balances and the ledger hash chain](docs/finance-screenshot.png)
 
 ## Backend API (summary)
 
@@ -316,6 +319,7 @@ GeoCoin**: оно подключается к полному узлу GeoCoin п
 | `docs/BLOCKCHAIN_CAPABILITIES_RU.md` | Возможности L1: NFT, сайдчейны, мультиподписи |
 | `docs/CHECKPOINT_V3_ACTIVATION_RU.md` | План включения чекпоинтов v3 (metadata реестра) — заморожен до координированного обновления сети |
 | `docs/checker-screenshot.png` | Скриншот web-checker |
+| `docs/finance-screenshot.png` | Скриншот панели финансового контура (эскроу / рассрочки / бонусы, журнал) |
 | `schemas/` | Схемы метаданных (`com.geocoin.parts.unit/v1`, custody/v1, canonical CBOR) |
 | `libs/merkle/` | Общий Merkle-модуль: потоковая редукция, canonical-паринг, пруфы, тесты |
 | `services/provisioning/` | Потоковый генератор батчей: unit_id + claim_code (Base58), batch_root |
@@ -360,8 +364,6 @@ mainnet-клиент (синхронизация без майнинга).
   (эскроу / рассрочки / бонусы), прогресс траншей, журнал с хеш-цепочкой и
   чекпоинтами, скачивание settlement-отчётов. `-demo` добавляет кнопки
   симуляции для партии `DEMO-LOT-0001`.
-
-![GeoCoin Parts web checker](docs/checker-screenshot.png)
 
 ## API backend (кратко)
 
