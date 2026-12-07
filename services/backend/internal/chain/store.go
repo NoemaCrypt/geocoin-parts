@@ -102,6 +102,22 @@ func (s *Store) Unit(unitIDHex string) (UnitRecord, bool, error) {
 	return rec, true, nil
 }
 
+// Indexed сообщает, что партия уже проиндексирована с тем же числом единиц:
+// рестарт на миллионе упаковок не должен переписывать индекс целиком.
+func (s *Store) Indexed(batchID string, units int) bool {
+	v, closer, err := s.db.Get([]byte(pfxMeta + "index:" + batchID))
+	if err != nil {
+		return false
+	}
+	defer closer.Close()
+	return string(v) == strconv.Itoa(units)
+}
+
+// MarkIndexed фиксирует, что партия проиндексирована.
+func (s *Store) MarkIndexed(batchID string, units int) error {
+	return s.db.Set([]byte(pfxMeta+"index:"+batchID), []byte(strconv.Itoa(units)), pebble.Sync)
+}
+
 // ────────────────────────────────────────────────────────────── погашения
 
 // Spent сообщает, погашена ли единица, и когда.

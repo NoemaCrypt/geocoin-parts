@@ -59,16 +59,24 @@ func (c *Chain) IndexUnits() (int, error) {
 	if c.Store == nil {
 		return 0, nil
 	}
-	units := make(map[string]UnitRecord)
+	n := 0
 	for _, b := range c.Batches {
-		for uid, ch := range b.Units {
-			units[hex.EncodeToString(uid[:])] = UnitRecord{BatchID: b.ID, ClaimHash: hex.EncodeToString(ch[:])}
+		if c.Store.Indexed(b.ID, len(b.Units)) {
+			continue // партия уже проиндексирована этим же составом
 		}
+		batch := make(map[string]UnitRecord, len(b.Units))
+		for uid, ch := range b.Units {
+			batch[hex.EncodeToString(uid[:])] = UnitRecord{BatchID: b.ID, ClaimHash: hex.EncodeToString(ch[:])}
+		}
+		if err := c.Store.PutUnitsBulk(batch); err != nil {
+			return n, err
+		}
+		if err := c.Store.MarkIndexed(b.ID, len(b.Units)); err != nil {
+			return n, err
+		}
+		n += len(batch)
 	}
-	if err := c.Store.PutUnitsBulk(units); err != nil {
-		return 0, err
-	}
-	return len(units), nil
+	return n, nil
 }
 
 func New() *Chain {
