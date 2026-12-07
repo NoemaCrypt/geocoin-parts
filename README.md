@@ -66,6 +66,7 @@ The core protection is cryptographic, not behavioral:
 | `docs/CHECKPOINT_V3_ACTIVATION_RU.md` | Checkpoint v3 (registry metadata) activation plan — frozen until a coordinated network upgrade |
 | `docs/checker-screenshot.png` | Web checker screenshot |
 | `docs/finance-screenshot.png` | Finance contour panel screenshot (escrow / installments / bonuses, ledger) |
+| `docs/GeoCoin-B2B-pharma-proposal-v3.{pdf,docx,md}` | Pharma B2B client proposal v3 (RU + ES), figures in `docs/proposal-figures/` |
 | `docs/cantabria-qr/` | Branded QR codes and ES presentation cards for the Cantabria Labs pilot |
 | `docs/cantabria-labels/` | Cantabria Labs print-label profile previews (`labelgen -brand cantabria`) |
 | `schemas/` | Metadata schemas (`com.geocoin.parts.unit/v1`, custody/v1, canonical CBOR) |
@@ -97,7 +98,8 @@ bash scripts/demo-finance-cycle.sh    # accounting + finance contours:
 #   grey export → settlement reports (JSON + CSV)
 ```
 
-Other scripts: `scripts/run-local-node.sh [load|test]` starts an isolated
+Other scripts: `scripts/build-proposal.py` rebuilds the client document
+(PDF + DOCX) from the Markdown source in `docs/`; `scripts/run-local-node.sh [load|test]` starts an isolated
 node, `scripts/mainnet-client.sh {start|status|address|balance|stop}` runs a
 mainnet client node.
 
@@ -165,8 +167,9 @@ the demo (production: `BATCH_SIDECHAIN_CHECKPOINT` with SCP2 proofs).
 
 ## Pharma B2B client document (v2, Dec 2026)
 
-The client proposal `GeoCoin-B2B-pharma-proposal-v2.pdf` (RU + ES) is built on
-this repository. Key excerpts:
+The client proposal [GeoCoin-B2B-pharma-proposal-v3.pdf](docs/GeoCoin-B2B-pharma-proposal-v3.pdf)
+(RU + ES, editable DOCX and Markdown source next to it) is built on this
+repository. Key excerpts:
 
 **Problem.** Pharma faces three risks at once: counterfeit entering pharmacy
 chains, uncontrolled cross-region diversion ("grey" export), and long payment
@@ -417,7 +420,8 @@ Risk engine (дополнительный слой поверх хэш-осно�
 
 ## Клиентский документ: фарма B2B (v2, декабрь 2026)
 
-Клиентское предложение `GeoCoin-B2B-pharma-proposal-v2.pdf` (RU + ES)
+Клиентское предложение [GeoCoin-B2B-pharma-proposal-v3.pdf](docs/GeoCoin-B2B-pharma-proposal-v3.pdf)
+(RU + ES; рядом исходник .md, DOCX и скриншоты стенда)
 построено на этом репозитории. Ключевые выписки:
 
 **Проблема.** У фармрынка три риска сразу: фальсификат в аптечных сетях,
