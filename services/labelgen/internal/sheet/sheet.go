@@ -300,7 +300,7 @@ func drawQRSVG(b *strings.Builder, data string, x, y, size float64, frame string
 		const iconW, iconH = 28.4, 21.0
 		sc := (ls * 0.72) / iconW
 		fmt.Fprintf(b, "<g transform=\"translate(%.2f %.2f) scale(%.4f)\">%s</g>",
-			lx+(ls-iconW*sc)/2, ly+(ls-iconH*sc)/2, sc, "<g fill=\"#165c7d\">"+cantabriaIcon+"</g>")
+			lx+(ls-iconW*sc)/2, ly+(ls-iconH*sc)/2, sc, cantabriaIconSVG("#165c7d"))
 	}
 }
 
@@ -386,11 +386,17 @@ func drawLabelPDF(c *content, l Label, x, y float64, br *Brand) {
 		const logoH = 5.0
 		logoW := logoH * cantabriaLogoW / cantabriaLogoH
 		c.SetRGB(1, 1, 1)
-		c.SVGPaths(cantabriaWordmark, x+2.8, top-1.9, logoW, logoH, cantabriaLogoW, cantabriaLogoH)
+		for _, d := range cantabriaWordmark {
+			c.SVGPaths(d, x+2.8, top-1.9, logoW, logoH, cantabriaLogoW, cantabriaLogoH)
+		}
 		c.SetRGB(0.812, 0.906, 0.941)
-		c.SVGPaths(cantabriaTagline, x+2.8, top-1.9, logoW, logoH, cantabriaLogoW, cantabriaLogoH)
+		for _, d := range cantabriaTagline {
+			c.SVGPaths(d, x+2.8, top-1.9, logoW, logoH, cantabriaLogoW, cantabriaLogoH)
+		}
 		c.SetRGB(1, 1, 1)
-		c.SVGPaths(cantabriaIcon, x+2.8, top-1.9, logoW, logoH, cantabriaLogoW, cantabriaLogoH)
+		for _, d := range cantabriaIcon {
+			c.SVGPaths(d, x+2.8, top-1.9, logoW, logoH, cantabriaLogoW, cantabriaLogoH)
+		}
 	} else {
 		c.SetRGB(1, 1, 1).Font("F2", 10.4)
 		c.TextFit(x+11.2, top-6.0, br.Name, 108-11.2)
