@@ -53,3 +53,13 @@ services/finance/bin/
 # qr-studio binary (go build in tools/qr-studio)
 /tools/qr-studio/qr-studio
 /services/provisioning/provision
+
+# client documents and pilot material stay local, never public
+/docs/GeoCoin-B2B-pharma-proposal-*
+/docs/GeoCoin-Parts-*.pdf
+/docs/cantabria-labels/
+/docs/cantabria-qr/
+/docs/proposal/
+/docs/proposal-figures/
+/docs/checker-screenshot.png
+/docs/finance-screenshot.png

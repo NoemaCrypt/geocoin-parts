@@ -15,6 +15,6 @@ go run . -url https://check.geocoin.network -logo=false -out qr-min.svg # без
 
 Палитры лежат в `palettes`: меняются одной строкой под нового клиента.
 Результат — SVG без внешних ссылок, годится и для слайдов, и для печати;
-растр собирается любым рендерером (см. `docs/cantabria-qr/README.md`).
+растр собирается любым рендерером.
 
 Зависимость одна — `github.com/boombuler/barcode` (та же, что у `services/labelgen`).

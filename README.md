@@ -64,12 +64,6 @@ The core protection is cryptographic, not behavioral:
 | `docs/B2B_FOUNDATION_RU.md` | B2B products ↔ L1 contract (policy, metadata hash, scope) |
 | `docs/BLOCKCHAIN_CAPABILITIES_RU.md` | L1 capabilities: NFT, sidechains, multi-signature |
 | `docs/CHECKPOINT_V3_ACTIVATION_RU.md` | Checkpoint v3 (registry metadata) activation plan — frozen until a coordinated network upgrade |
-| `docs/checker-screenshot.png` | Web checker screenshot |
-| `docs/finance-screenshot.png` | Finance contour panel screenshot (escrow / installments / bonuses, ledger) |
-| `docs/GeoCoin-B2B-pharma-proposal-v3.{pdf,docx,md}` | Pharma B2B technical annex v3 (RU + ES), figures in `docs/proposal-figures/` |
-| `docs/GeoCoin-Parts-{predlozhenie-RU,propuesta-ES}.pdf` | Client proposal, business edition: one document per language (sources in `docs/proposal/`) |
-| `docs/cantabria-qr/` | Branded QR codes and ES presentation cards for the Cantabria Labs pilot |
-| `docs/cantabria-labels/` | Cantabria Labs print-label profile previews (`labelgen -brand cantabria`) |
 | `schemas/` | Metadata schemas (`com.geocoin.parts.unit/v1`, custody/v1, canonical CBOR) |
 | `libs/merkle/` | Shared Merkle module: streaming reduction, canonical pairing, proofs, tests |
 | `services/provisioning/` | Streaming batch generator: unit_id + claim_code (Base58), batch_root |
@@ -129,10 +123,6 @@ mainnet client node.
   as codes (`note_key` / `note_args`) so amounts, dates and reasons follow
   the selected locale while the canonical Russian text stays in exports.
 
-![GeoCoin Parts web checker, Cantabria Labs pilot branding](docs/checker-screenshot.png)
-
-![GeoCoin Parts finance contour panel — KPIs in EUR, contract balances and the ledger hash chain](docs/finance-screenshot.png)
-
 ## Backend API (summary)
 
 | Method | Path | Description |
@@ -171,74 +161,11 @@ exactly to the contract sum. Ledger entries are chained with SHA-256
 (`h_i = SHA-256(h_{i-1} || canonical(entry_i))`) and checkpointed locally in
 the demo (production: `BATCH_SIDECHAIN_CHECKPOINT` with SCP2 proofs).
 
-## Pharma B2B client document (v2, Dec 2026)
+## Client documents
 
-Two one-language client documents built on this repository (sources in
-`docs/proposal/`, rebuild with `scripts/build-proposal.py`):
-
-- [GeoCoin-Parts-predlozhenie-RU.pdf](docs/GeoCoin-Parts-predlozhenie-RU.pdf) — Russian, business edition;
-- [GeoCoin-Parts-propuesta-ES.pdf](docs/GeoCoin-Parts-propuesta-ES.pdf) — Spanish, business edition.
-
-A technical annex with the full protocol description and its limitations —
-[GeoCoin-B2B-pharma-proposal-v3.pdf](docs/GeoCoin-B2B-pharma-proposal-v3.pdf)
-(RU + ES, DOCX and Markdown source next to it). Key excerpts:
-
-**Problem.** Pharma faces three risks at once: counterfeit entering pharmacy
-chains, uncontrolled cross-region diversion ("grey" export), and long payment
-deferrals between manufacturers and distributors. Today each is handled by a
-separate, weakly connected tool: marking, manual audits, credit contracts.
-GeoCoin connects physical serialization and settlement in one cryptographic
-contour where a goods event automatically creates a financial obligation.
-
-**Module 1 (accounting).** A batch is issued with a `batch_root` anchor; the
-code under the scratch layer is redeemed once; a repeated redemption returns
-409. Every custody change is recorded with a licensed geofence. Scans outside
-the assigned territory raise `custody_mismatch` and stop bonus accrual
-(`blocked_units` / `blocked_money`). Scan intake is rate limited per unit and
-per client address (`-scan-limit-unit`, `-scan-limit-ip`, 429 with
-`Retry-After`) and rejects out-of-range coordinates; a signed scanner token
-(`-scan-key`, `X-Scan-Token` = HMAC-SHA256 over `unit_id|lat|lon|ts`, ±5 min)
-can be required once pharmacy scanners are handed out. Impossible-travel
-detection stays on the production roadmap.
-
-**Module 2 (finance).** The financial sidechain protocol is implemented in the
-GeoCoin node (two sidechain profiles, issuance limits, mint/redeem, operator
-deposits LOCK/TOP_UP/UNLOCK/SLASH_DEPOSIT, SCP2 checkpoints). Business logic —
-escrow, tranches, bonuses, reports — runs in `services/finance` as a demo
-prototype with REST API, factory panel and automatic settlement reports.
-
-**Control run on the stand** (200-unit lot, three contracts):
-
-| Contract | Amount (EUR) | Result |
-| --- | --- | --- |
-| Escrow DvP (ESC) | 48 000,00 | paid automatically on acceptance in the licensed geofence "Madrid, ES" |
-| Installment, 90 days (INS) | 24 000,00 | tranche 7 200,00 opened at 25 % verified sell-through (50 % → 7 200,00; 75 % → 9 600,00) |
-| Retro-bonus pool (BON) | 2 400,00 | 960,00 accrued for 80 redemptions in the allowed country; 240,00 blocked for 20 "grey" redemptions |
-
-**Works now / roadmap** (Section 5 of the document):
-
-| Works now (demo-MVP on the stand) | Roadmap (production for a client) |
-| --- | --- |
-| Batch issuance, print-manifest, scratch codes, one-time redemption (409) | Hierarchical aggregation "pack → carton → pallet" in open codes |
-| Custody transfers with geofences, `custody_mismatch` flags, WGS84 geodesic zones | Signed scanner fleet rollout, impossible-travel detection |
-| Finance contour: escrow DvP, installments, retro-bonuses; no double payouts | Moving the settlement ledger into the node's financial sidechain (RocksDB, consensus) |
-| Double-entry ledger with SHA-256 hash chain and checkpoints | L1 anchoring of ledger checkpoints: `BATCH_SIDECHAIN_CHECKPOINT` + SCP2 (protocol ready, activation per network upgrade plan) |
-| REST integration accounting ↔ finance (accounting is the source of truth) | Operations quorum (M-of-N, HSM), API authentication |
-| Settlement reports JSON + CSV (Excel-compatible), factory/finance panels | Bank/payment gateway and ERP integration; multilateral contracts (3+ parties) |
-| Authenticity web checker (stand) | Public checker domain `check.geocoin.network`, mobile scenarios |
-
-**Pilot phases (2–3 weeks).** (1) pick one or two SKUs (50 000–100 000
-packs) with high counterfeit or diversion risk; (2) generate protected labels
-and hand variable-print data to the client's pharma printer (labelgen /
-print-manifest); (3) deploy both contours, distributor geofences, public
-checker domain, personalize the factory panel; (4) launch and monitor —
-shipments, scan panel, territorial alerts, settlement reports. Success
-criterion: full traceability from printer to pharmacy, the first
-automatically calculated settlement report, and documented "grey" redemption
-blocks.
-
-Linked docs: [FINANCE_MVP_RU.md](docs/FINANCE_MVP_RU.md),
-[PARTS_REGISTRY_MVP_RU.md](docs/PARTS_REGISTRY_MVP_RU.md).
+The pharma B2B proposal (both languages, business and technical editions),
+branded label and QR-card material, and pilot screenshots are client work and
+are kept outside this repository; this tree holds the implementation only.
 
 ## Isolated node
 
@@ -351,10 +278,6 @@ GeoCoin**: оно подключается к полному узлу GeoCoin п
 | `docs/B2B_FOUNDATION_RU.md` | Контракт B2B-продуктов с L1 (policy, metadata hash, scope) |
 | `docs/BLOCKCHAIN_CAPABILITIES_RU.md` | Возможности L1: NFT, сайдчейны, мультиподписи |
 | `docs/CHECKPOINT_V3_ACTIVATION_RU.md` | План включения чекпоинтов v3 (metadata реестра) — заморожен до координированного обновления сети |
-| `docs/checker-screenshot.png` | Скриншот web-checker |
-| `docs/finance-screenshot.png` | Скриншот панели финансового контура (эскроу / рассрочки / бонусы, журнал) |
-| `docs/cantabria-qr/` | Брендовые QR и ES-карточки презентации для пилота Cantabria Labs |
-| `docs/cantabria-labels/` | Превью тиражных этикеток Cantabria Labs (`labelgen -brand cantabria`) |
 | `schemas/` | Схемы метаданных (`com.geocoin.parts.unit/v1`, custody/v1, canonical CBOR) |
 | `libs/merkle/` | Общий Merkle-модуль: потоковая редукция, canonical-паринг, пруфы, тесты |
 | `services/provisioning/` | Потоковый генератор батчей: unit_id + claim_code (Base58), batch_root |
@@ -445,77 +368,11 @@ Risk engine (дополнительный слой поверх хэш-осно�
 (`h_i = SHA-256(h_{i-1} || canonical(entry_i))`); в демо чекпоинты локальные,
 в проде — `BATCH_SIDECHAIN_CHECKPOINT` с SCP2-доказательствами.
 
-## Клиентский документ: фарма B2B (v2, декабрь 2026)
+## Клиентские документы
 
-Два клиентских документа на одном языке (исходники в `docs/proposal/`,
-сборка — `scripts/build-proposal.py`):
-
-- [GeoCoin-Parts-predlozhenie-RU.pdf](docs/GeoCoin-Parts-predlozhenie-RU.pdf) — русская деловая версия;
-- [GeoCoin-Parts-propuesta-ES.pdf](docs/GeoCoin-Parts-propuesta-ES.pdf) — испанская деловая версия.
-
-Техническое приложение с полным описанием протокола и его ограничений —
-[GeoCoin-B2B-pharma-proposal-v3.pdf](docs/GeoCoin-B2B-pharma-proposal-v3.pdf)
-(RU + ES; рядом исходник .md, DOCX и скриншоты стенда). Ключевые выписки:
-
-**Проблема.** У фармрынка три риска сразу: фальсификат в аптечных сетях,
-неконтролируемый переток препаратов между регионами («серый» экспорт) и
-длинные циклы отсрочки платежей между производителями и дистрибьюторами.
-Сегодня каждый закрывается отдельным, слабо связанным инструментом:
-маркировкой, ручными аудитами, кредитными договорами. GeoCoin объединяет
-физическую сериализацию и расчёты в один криптографический контур, где
-товарное событие автоматически порождает финансовое обязательство.
-
-**Модуль 1 (учётный).** Серия выпускается с якорем `batch_root`; код под
-скретч-слоем гасится один раз; повторное погашение — 409. Каждая смена
-владельца партии фиксируется с привязкой к лицензированной геозоне. Сканы
-вне закреплённой территории поднимают `custody_mismatch` и прекращают
-начисление бонусов (`blocked_units` / `blocked_money`). Приём сканов ограничен
-скользящим окном по упаковке и по адресу сканера (`-scan-limit-unit`,
-`-scan-limit-ip`, ответ 429 с `Retry-After`), координаты вне диапазона
-отклоняются; подписанный токен сканера (`-scan-key`, заголовок `X-Scan-Token` —
-HMAC-SHA256 от `unit_id|lat|lon|ts`, окно ±5 минут) включается, когда сканеры
-выдаются аптекам. Детекция «невозможных перемещений» остаётся в дорожной карте.
-
-**Модуль 2 (финансовый).** Протокол финансового сайдчейна реализован в ноде
-GeoCoin (два профиля сайдчейнов, лимиты эмиссии, mint/redeem, депозиты
-оператора LOCK/TOP_UP/UNLOCK/SLASH_DEPOSIT, чекпоинты с SCP2). Расчётная
-логика — эскроу, транши, бонусы, отчёты — работает в `services/finance` как
-демо-прототип с REST API, панелью завода и автоматическими
-settlement-отчётами.
-
-**Контрольный прогон на стенде** (партия 200 упаковок, три договора):
-
-| Договор | Сумма (EUR) | Результат |
-| --- | --- | --- |
-| Эскроу DvP (ESC) | 48 000,00 | выплачен автоматически при приёмке в лицензированной геозоне «Мадрид, ES» |
-| Рассрочка, 90 дней (INS) | 24 000,00 | транш 7 200,00 открыт при 25 % подтверждённого выбытия (50 % → 7 200,00; 75 % → 9 600,00) |
-| Пул ретро-бонусов (BON) | 2 400,00 | начислено 960,00 за 80 погашений в разрешённой стране; заблокировано 240,00 по 20 «серым» погашениям |
-
-**«Работает сейчас / в дорожной карте»** (раздел 5 документа):
-
-| Работает сейчас (демо-MVP на стенде) | В дорожной карте (продакшн под клиента) |
-| --- | --- |
-| Эмиссия партий, print-manifest, скретч-коды, одноразовое погашение (409) | Иерархическая агрегация «упаковка → короб → паллета» в открытых кодах |
-| Custody-переводы с геозонами, флаги `custody_mismatch`, геодезия WGS84 | Раскатка подписанных сканеров, детекция «невозможных перемещений» |
-| Финансовый контур: эскроу DvP, рассрочка с траншами, ретро-бонусы; запрет двойных выплат | Перенос журнала расчётов в финансовый сайдчейн ноды (RocksDB, консенсус) |
-| Журнал двойной записи с хеш-цепочкой SHA-256 и локальными чекпоинтами | L1-якорение чекпоинтов журнала: `BATCH_SIDECHAIN_CHECKPOINT` и SCP2 (протокол готов, включение — по плану обновления сети) |
-| REST-интеграция финансового и учётного контуров (источник истины — учётный контур) | Operations quorum (M-of-N, HSM), аутентификация API |
-| Settlement-отчёты JSON и CSV (Excel-совместимые), панели завода и финансиста | Интеграция с банковскими/платёжными шлюзами и ERP; многосторонние договоры (3+ стороны) |
-| Веб-чекер подлинности (стенд) | Публичный домен чекера `check.geocoin.network`, мобильные сценарии |
-
-**Фазы пилота (2–3 недели).** (1) выбрать одну-две товарные позиции
-(50 000–100 000 упаковок) с высоким риском фальсификации или перетока;
-(2) сгенерировать защищённые этикетки и передать в фарм-типографию клиента
-данные переменной печати (labelgen / print-manifest); (3) развернуть оба
-контура, геозоны дистрибьюторов, публичный домен чекера, персонализировать
-панель завода; (4) запуск и мониторинг: отгрузки, панель сканов,
-территориальные алерты, расчётные отчёты. Критерий готовности: полная
-трассируемость позиции от типографии до аптеки, первый автоматически
-рассчитанный settlement-отчёт и зафиксированные кейсы блокировки «серых»
-погашений.
-
-Связанные документы: [FINANCE_MVP_RU.md](docs/FINANCE_MVP_RU.md),
-[PARTS_REGISTRY_MVP_RU.md](docs/PARTS_REGISTRY_MVP_RU.md).
+Фарма-предложение (деловая и техническая редакции на двух языках),
+брендовые этикетки и QR-карточки, скриншоты пилота — клиентские материалы и
+в репозитории не публикуются; здесь остаётся только реализация.
 
 ## Изолированная нода
 
