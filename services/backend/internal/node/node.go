@@ -467,6 +467,49 @@ func (a *Anchorer) register(owner string) (string, error) {
 	return txid, nil
 }
 
+// CheckpointV3Info — ответ ноды о готовности чекпоинтов v3. Метод появляется
+// в ноде только вместе с сетевым апгрейдом; до этого RPC его не знает.
+type CheckpointV3Info struct {
+	Ready            bool   `json:"ready"`
+	Enabled          bool   `json:"enabled"`
+	ActivationHeight uint64 `json:"activation_height"`
+	Height           uint64 `json:"height"`
+	Reason           string `json:"reason"`
+}
+
+// CheckpointV3Info спрашивает ноду, готова ли она к чекпоинтам v3.
+func (c *Client) CheckpointV3Info() (CheckpointV3Info, error) {
+	var info CheckpointV3Info
+	if err := c.Call("getaccountingcheckpointv3info", []any{}, &info); err != nil {
+		return info, err
+	}
+	return info, nil
+}
+
+// V3Ready — предохранитель: чекпоинты v3 отправляются, только если нода сама
+// подтвердила готовность (метод getaccountingcheckpointv3info, приходит с
+// сетевым апгрейдом). Ошибка = v3 запрещён, флага -anchor-metadata мало.
+func (a *Anchorer) V3Ready() error {
+	if !a.MetadataV3 {
+		return fmt.Errorf("чекпоинты v3 не запрошены (-anchor-metadata выключен)")
+	}
+	info, err := a.Client.CheckpointV3Info()
+	if err != nil {
+		return fmt.Errorf("нода не знает getaccountingcheckpointv3info: %w", err)
+	}
+	if !info.Ready || !info.Enabled {
+		reason := info.Reason
+		if reason == "" {
+			reason = "ready=false"
+		}
+		return fmt.Errorf("нода не готова к v3: %s", reason)
+	}
+	if info.ActivationHeight > 0 && info.Height < info.ActivationHeight {
+		return fmt.Errorf("v3 активируется на высоте %d (сейчас %d)", info.ActivationHeight, info.Height)
+	}
+	return nil
+}
+
 // AnchorState — чекпоинт state_root в L1: SCA1-доказательство (schema_hash,
 // accounting v1) + batch checkpoint (fee из депозита), подпись комитета m=1.
 // Консенсус требует интервал ≥5 L1-блоков между чекпоинтами.
@@ -501,11 +544,17 @@ func (a *Anchorer) AnchorState(root string) (string, error) {
 		"fee":               a.CheckFee,
 		"proof_hex":         proof.ProofHex,
 	}
+	// Версия 3 (метаданные реестра в payload) — только с подтверждения ноды:
+	// на ноде без сетевого апгрейда метод отсутствует и чекпоинт идёт v1.
 	if a.MetadataV3 {
-		// Версия 3: подписанные метаданные реестра едут в L1 в payload
-		// чекпоинта — эксплорер достаёт verifier-сервис из on-chain.
-		item["version"] = 3
-		item["metadata"] = registryMetadata(a.Namespace)
+		if err := a.V3Ready(); err != nil {
+			if a.logf != nil {
+				a.logf("чекпоинт v3 заблокирован (%v) — отправляем версию 1", err)
+			}
+		} else {
+			item["version"] = 3
+			item["metadata"] = registryMetadata(a.Namespace)
+		}
 	}
 	var created struct {
 		TxHex    string `json:"tx_hex"`
