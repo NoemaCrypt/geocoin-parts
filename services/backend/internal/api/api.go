@@ -9,6 +9,7 @@ package api
 
 import (
 	"bytes"
+	"crypto/hmac"
 	"crypto/sha256"
 	"embed"
 	"encoding/hex"
@@ -112,6 +113,31 @@ type Server struct {
 	// Seals — «печати» партий: batch_id → чекпоинт L1 (переживает рестарт).
 	Seals    map[string]BatchSeal
 	sealPath string
+
+	// Защита /api/scan: лимиты на unit_id и на адрес сканера + опциональный
+	// подписанный токен сканера (-scan-key). Координаты — единственный вход,
+	// который влияет на risk score, поэтому он не должен быть безграничным.
+	ScanKey       []byte
+	ScanLimitUnit *rateLimiter
+	ScanLimitIP   *rateLimiter
+}
+
+// SetScanProtection включает лимиты сканов (0 — выключить конкретный лимит) и,
+// если задан hex-ключ, требует HMAC-токен сканера.
+func (s *Server) SetScanProtection(perUnit, perIP int, window time.Duration, keyHex string) error {
+	if window <= 0 {
+		window = time.Minute
+	}
+	s.ScanLimitUnit = newRateLimiter(window, perUnit)
+	s.ScanLimitIP = newRateLimiter(window, perIP)
+	if keyHex != "" {
+		key, err := hex.DecodeString(strings.TrimSpace(keyHex))
+		if err != nil || len(key) < 16 {
+			return errors.New("scan-key: ожидается hex длиной не меньше 32 символов (16 байт)")
+		}
+		s.ScanKey = key
+	}
+	return nil
 }
 
 // SetSealPath задаёт файл печатей партий; вызывается до LoadSeals.
@@ -560,12 +586,45 @@ func (s *Server) handleScan(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req.UnitID = strings.ToLower(req.UnitID)
+	if req.Lat < -90 || req.Lat > 90 || req.Lon < -180 || req.Lon > 180 {
+		writeJSON(w, httpResp{OK: false, Error: "INVALID_COORDINATES", Message: "lat/lon вне допустимого диапазона"}, 400)
+		return
+	}
 	now := req.TS
 	if now == 0 {
 		now = time.Now().Unix()
 	}
 	if req.Source == "" {
 		req.Source = "public"
+	}
+	// токен сканера (если включён): HMAC по координатам и метке времени,
+	// чтобы координаты нельзя было подбросить из чужого браузера
+	if len(s.ScanKey) > 0 {
+		token := strings.ToLower(strings.TrimSpace(r.Header.Get("X-Scan-Token")))
+		if token == "" {
+			writeJSON(w, httpResp{OK: false, Error: "SCAN_TOKEN_REQUIRED", Message: "сканы принимаются только с подписью сканера"}, 401)
+			return
+		}
+		if drift := time.Now().Unix() - now; drift > 300 || drift < -300 {
+			writeJSON(w, httpResp{OK: false, Error: "SCAN_TOKEN_INVALID", Message: "метка времени скана вне окна ±5 минут"}, 401)
+			return
+		}
+		if !hmac.Equal([]byte(token), []byte(scanToken(s.ScanKey, req.UnitID, req.Lat, req.Lon, now))) {
+			writeJSON(w, httpResp{OK: false, Error: "SCAN_TOKEN_INVALID", Message: "подпись сканера не совпадает"}, 401)
+			return
+		}
+	}
+	// лимиты: один unit_id не может набирать сканы бесконечно, один адрес —
+	// флудить по всей базе
+	if ok, wait := s.ScanLimitUnit.allow(req.UnitID, time.Now()); !ok {
+		w.Header().Set("Retry-After", fmt.Sprint(wait))
+		writeJSON(w, httpResp{OK: false, Error: "SCAN_RATE_LIMITED", Message: "слишком много сканов этой упаковки, попробуйте позже"}, 429)
+		return
+	}
+	if ok, wait := s.ScanLimitIP.allow(clientIP(r), time.Now()); !ok {
+		w.Header().Set("Retry-After", fmt.Sprint(wait))
+		writeJSON(w, httpResp{OK: false, Error: "SCAN_RATE_LIMITED", Message: "слишком много сканов с этого адреса, попробуйте позже"}, 429)
+		return
 	}
 	b, err := hex.DecodeString(req.UnitID)
 	if err != nil || len(b) != 32 {

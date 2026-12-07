@@ -10,11 +10,11 @@ package main
 import (
 	"flag"
 	"log"
-	"time"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"geocoin.parts/backend/internal/api"
 	"geocoin.parts/backend/internal/chain"
@@ -32,6 +32,10 @@ func main() {
 	// отвергнут чекпоинт v3, и якорение встанет.
 	anchorMetadata := flag.Bool("anchor-metadata", false, "чекпоинты версии 3 с метаданными реестра (service discovery)")
 	demoScan := flag.Bool("demo-scan", false, "включить кнопку «Демо-скан» в web-checker (только для демо/стендов)")
+	scanLimitUnit := flag.Int("scan-limit-unit", 20, "лимит сканов одной упаковки за окно (0 — без лимита)")
+	scanLimitIP := flag.Int("scan-limit-ip", 120, "лимит сканов с одного адреса за окно (0 — без лимита)")
+	scanLimitWindow := flag.Duration("scan-limit-window", time.Minute, "окно лимитов сканов")
+	scanKey := flag.String("scan-key", "", "hex-ключ подписи сканов (X-Scan-Token); пусто — подпись не требуется")
 	brand := flag.String("brand", "", "бренд-профиль web-checker (например cantabria); пусто — стандартный GeoCoin Parts")
 	rpcURL := flag.String("rpc-url", "http://127.0.0.1:23033/", "RPC ноды GeoCoin")
 	rpcUser := flag.String("rpc-user", "admin", "RPC пользователь (admin)")
@@ -82,6 +86,15 @@ func main() {
 	}
 
 	srv := &api.Server{Chain: c, ScanLog: *logPath, DemoScan: *demoScan, Brand: *brand, Custody: chain.NewCustodyRegistry(filepath.Join(*batchesDir, "custody-state.json"))}
+	if err := srv.SetScanProtection(*scanLimitUnit, *scanLimitIP, *scanLimitWindow, *scanKey); err != nil {
+		log.Fatal(err)
+	}
+	if *scanKey != "" {
+		log.Printf("сканы принимаются только с подписью сканера (X-Scan-Token), лимиты %d/unit и %d/ip за %s",
+			*scanLimitUnit, *scanLimitIP, *scanLimitWindow)
+	} else {
+		log.Printf("лимиты сканов: %d на упаковку и %d на адрес за %s", *scanLimitUnit, *scanLimitIP, *scanLimitWindow)
+	}
 	// «Печати» партий: batch_id → чекпоинт L1 (переживает рестарт).
 	srv.SetSealPath(filepath.Join(*batchesDir, "seal-state.json"))
 	srv.LoadSeals()

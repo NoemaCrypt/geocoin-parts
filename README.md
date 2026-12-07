@@ -134,7 +134,7 @@ mainnet client node.
 | --- | --- | --- |
 | GET | `/api/unit/{id}` | status, scan counter, risk score, flags, custody path |
 | GET | `/api/unit-by-code/{code}` | resolve a unit by public code |
-| POST | `/api/scan` | record a scan `{unit_id, lat, lon, ts?, source?}` |
+| POST | `/api/scan` | record a scan `{unit_id, lat, lon, ts?, source?}`; rate limited per unit and per address (429 `SCAN_RATE_LIMITED`, `Retry-After`), `401 SCAN_TOKEN_REQUIRED` when `-scan-key` is set |
 | POST | `/api/redeem` | redemption `{unit_id, claim_code}` |
 | POST | `/api/custody/transfer` | batch transfer "Factory → Dealer" with a geofence |
 | POST | `/api/anchor` | anchor pending redemptions with an L1 checkpoint |
@@ -189,9 +189,12 @@ contour where a goods event automatically creates a financial obligation.
 code under the scratch layer is redeemed once; a repeated redemption returns
 409. Every custody change is recorded with a licensed geofence. Scans outside
 the assigned territory raise `custody_mismatch` and stop bonus accrual
-(`blocked_units` / `blocked_money`). Honest limit: the system trusts scan
-coordinates — signed scanner tokens, rate limits and impossible-travel
-detection are on the production roadmap.
+(`blocked_units` / `blocked_money`). Scan intake is rate limited per unit and
+per client address (`-scan-limit-unit`, `-scan-limit-ip`, 429 with
+`Retry-After`) and rejects out-of-range coordinates; a signed scanner token
+(`-scan-key`, `X-Scan-Token` = HMAC-SHA256 over `unit_id|lat|lon|ts`, ±5 min)
+can be required once pharmacy scanners are handed out. Impossible-travel
+detection stays on the production roadmap.
 
 **Module 2 (finance).** The financial sidechain protocol is implemented in the
 GeoCoin node (two sidechain profiles, issuance limits, mint/redeem, operator
@@ -212,7 +215,7 @@ prototype with REST API, factory panel and automatic settlement reports.
 | Works now (demo-MVP on the stand) | Roadmap (production for a client) |
 | --- | --- |
 | Batch issuance, print-manifest, scratch codes, one-time redemption (409) | Hierarchical aggregation "pack → carton → pallet" in open codes |
-| Custody transfers with geofences, `custody_mismatch` flags | GPS spoofing protection (signed scanner, rate limit) |
+| Custody transfers with geofences, `custody_mismatch` flags, WGS84 geodesic zones | Signed scanner fleet rollout, impossible-travel detection |
 | Finance contour: escrow DvP, installments, retro-bonuses; no double payouts | Moving the settlement ledger into the node's financial sidechain (RocksDB, consensus) |
 | Double-entry ledger with SHA-256 hash chain and checkpoints | L1 anchoring of ledger checkpoints: `BATCH_SIDECHAIN_CHECKPOINT` + SCP2 (protocol ready, activation per network upgrade plan) |
 | REST integration accounting ↔ finance (accounting is the source of truth) | Operations quorum (M-of-N, HSM), API authentication |
@@ -393,7 +396,7 @@ mainnet-клиент (синхронизация без майнинга).
 | --- | --- | --- |
 | GET | `/api/unit/{id}` | статус, счётчик сканов, risk score, флаги, custody-путь |
 | GET | `/api/unit-by-code/{code}` | найти единицу по публичному коду |
-| POST | `/api/scan` | фиксация скана `{unit_id, lat, lon, ts?, source?}` |
+| POST | `/api/scan` | фиксация скана `{unit_id, lat, lon, ts?, source?}`; лимиты по упаковке и адресу (429 `SCAN_RATE_LIMITED`, `Retry-After`), `401 SCAN_TOKEN_REQUIRED` при включённом `-scan-key` |
 | POST | `/api/redeem` | погашение `{unit_id, claim_code}` |
 | POST | `/api/custody/transfer` | передача партии «Завод → Дилер» с геозоной |
 | POST | `/api/anchor` | якорение очереди погашений чекпоинтом L1 |
@@ -449,9 +452,12 @@ Risk engine (дополнительный слой поверх хэш-осно�
 скретч-слоем гасится один раз; повторное погашение — 409. Каждая смена
 владельца партии фиксируется с привязкой к лицензированной геозоне. Сканы
 вне закреплённой территории поднимают `custody_mismatch` и прекращают
-начисление бонусов (`blocked_units` / `blocked_money`). Честное ограничение:
-система доверяет координатам скана — подписанный токен сканера, rate-limit и
-детекция «невозможных перемещений» в дорожной карте продакшна.
+начисление бонусов (`blocked_units` / `blocked_money`). Приём сканов ограничен
+скользящим окном по упаковке и по адресу сканера (`-scan-limit-unit`,
+`-scan-limit-ip`, ответ 429 с `Retry-After`), координаты вне диапазона
+отклоняются; подписанный токен сканера (`-scan-key`, заголовок `X-Scan-Token` —
+HMAC-SHA256 от `unit_id|lat|lon|ts`, окно ±5 минут) включается, когда сканеры
+выдаются аптекам. Детекция «невозможных перемещений» остаётся в дорожной карте.
 
 **Модуль 2 (финансовый).** Протокол финансового сайдчейна реализован в ноде
 GeoCoin (два профиля сайдчейнов, лимиты эмиссии, mint/redeem, депозиты
@@ -473,7 +479,7 @@ settlement-отчётами.
 | Работает сейчас (демо-MVP на стенде) | В дорожной карте (продакшн под клиента) |
 | --- | --- |
 | Эмиссия партий, print-manifest, скретч-коды, одноразовое погашение (409) | Иерархическая агрегация «упаковка → короб → паллета» в открытых кодах |
-| Custody-переводы с геозонами, флаги `custody_mismatch` | Защита от спуфинга GPS (подписанный сканер, rate-limit) |
+| Custody-переводы с геозонами, флаги `custody_mismatch`, геодезия WGS84 | Раскатка подписанных сканеров, детекция «невозможных перемещений» |
 | Финансовый контур: эскроу DvP, рассрочка с траншами, ретро-бонусы; запрет двойных выплат | Перенос журнала расчётов в финансовый сайдчейн ноды (RocksDB, консенсус) |
 | Журнал двойной записи с хеш-цепочкой SHA-256 и локальными чекпоинтами | L1-якорение чекпоинтов журнала: `BATCH_SIDECHAIN_CHECKPOINT` и SCP2 (протокол готов, включение — по плану обновления сети) |
 | REST-интеграция финансового и учётного контуров (источник истины — учётный контур) | Operations quorum (M-of-N, HSM), аутентификация API |

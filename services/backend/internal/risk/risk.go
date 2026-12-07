@@ -64,7 +64,7 @@ func Evaluate(recs []chain.ScanRecord, now int64, zone *chain.DealerZone) (score
 		if dt <= 0 {
 			continue
 		}
-		d := GreatCircleKm(a.Lat, a.Lon, b.Lat, b.Lon)
+		d := DistanceKm(a.Lat, a.Lon, b.Lat, b.Lon)
 		speed := d / (float64(dt) / 3600.0)
 		if speed > MaxCivilSpeed && d > 50 { // >50 км отсекает шум GPS-дрейфа
 			score += 50
@@ -81,7 +81,7 @@ func Evaluate(recs []chain.ScanRecord, now int64, zone *chain.DealerZone) (score
 			if r.Source == "dealer" { // сканы дилера со своим складом не проверяем
 				continue
 			}
-			if GreatCircleKm(r.Lat, r.Lon, zone.Lat, zone.Lon) > zone.RadiusKm {
+			if DistanceKm(r.Lat, r.Lon, zone.Lat, zone.Lon) > zone.RadiusKm {
 				custodyMismatch = true
 				break
 			}
@@ -105,7 +105,76 @@ func Evaluate(recs []chain.ScanRecord, now int64, zone *chain.DealerZone) (score
 	return score, flags
 }
 
-// GreatCircleKm — ортодромия (MVP; на проде заменить на GeographicLib WGS84).
+// DistanceKm — геодезическое расстояние по эллипсоиду WGS84 (обратная задача
+// Vincenty), в километрах. Ортодромия по сфере ошибалась до 0,5% (для Москва —
+// Мадрид это ~13 км), из-за чего геозоны и geo-velocity срабатывали на границе;
+// на эллипсоиде расхождение с GeographicLib — миллиметры.
+// Для почти антиподальных точек (рядом с сингулярностью итерации) откатываемся
+// на сферическую ортодромию: там ошибка эллипсоида пренебрежимо мала для риска.
+func DistanceKm(lat1, lon1, lat2, lon2 float64) float64 {
+	const (
+		a = 6378137.0         // большая полуось WGS84, м
+		f = 1 / 298.257223563 // сжатие WGS84
+		b = a * (1 - f)       // малая полуось
+	)
+	if lat1 == lat2 && lon1 == lon2 {
+		return 0
+	}
+	L := rad(normLon(lon2 - lon1))
+	U1 := math.Atan((1 - f) * math.Tan(rad(lat1)))
+	U2 := math.Atan((1 - f) * math.Tan(rad(lat2)))
+	sinU1, cosU1 := math.Sin(U1), math.Cos(U1)
+	sinU2, cosU2 := math.Sin(U2), math.Cos(U2)
+
+	lambda := L
+	var sinSigma, cosSigma, sigma, cos2Alpha, cos2SigmaM, sinLambda, cosLambda float64
+	for i := 0; i < 200; i++ {
+		sinLambda, cosLambda = math.Sin(lambda), math.Cos(lambda)
+		sinSigma = math.Hypot(cosU2*sinLambda, cosU1*sinU2-sinU1*cosU2*cosLambda)
+		if sinSigma == 0 {
+			return 0 // совпадающие точки
+		}
+		cosSigma = sinU1*sinU2 + cosU1*cosU2*cosLambda
+		sigma = math.Atan2(sinSigma, cosSigma)
+		sinAlpha := cosU1 * cosU2 * sinLambda / sinSigma
+		cos2Alpha = 1 - sinAlpha*sinAlpha
+		if cos2Alpha != 0 {
+			cos2SigmaM = cosSigma - 2*sinU1*sinU2/cos2Alpha
+		} else {
+			cos2SigmaM = 0 // экваториальная линия
+		}
+		C := f / 16 * cos2Alpha * (4 + f*(4-3*cos2Alpha))
+		prev := lambda
+		lambda = L + (1-C)*f*sinAlpha*(sigma+C*sinSigma*(cos2SigmaM+C*cosSigma*(-1+2*cos2SigmaM*cos2SigmaM)))
+		if math.Abs(lambda-prev) < 1e-12 {
+			break
+		}
+		if i == 199 {
+			return GreatCircleKm(lat1, lon1, lat2, lon2) // не сошлось — сфера
+		}
+	}
+
+	u2 := cos2Alpha * (a*a - b*b) / (b * b)
+	A := 1 + u2/16384*(4096+u2*(-768+u2*(320-175*u2)))
+	B := u2 / 1024 * (256 + u2*(-128+u2*(74-47*u2)))
+	dSigma := B * sinSigma * (cos2SigmaM + B/4*(cosSigma*(-1+2*cos2SigmaM*cos2SigmaM)-
+		B/6*cos2SigmaM*(-3+4*sinSigma*sinSigma)*(-3+4*cos2SigmaM*cos2SigmaM)))
+	return b * A * (sigma - dSigma) / 1000
+}
+
+// normLon — приводит разность долгот к диапазону (-180, 180].
+func normLon(d float64) float64 {
+	for d > 180 {
+		d -= 360
+	}
+	for d <= -180 {
+		d += 360
+	}
+	return d
+}
+
+// GreatCircleKm — сферическая ортодромия: запасной путь для случаев, где
+// Vincenty не сходится (почти антиподальные точки) и для грубых оценок.
 func GreatCircleKm(lat1, lon1, lat2, lon2 float64) float64 {
 	const r = 6371.0088 // средний радиус WGS84
 	p1, p2 := rad(lat1), rad(lat2)
