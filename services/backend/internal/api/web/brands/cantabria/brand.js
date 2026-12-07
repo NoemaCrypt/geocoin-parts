@@ -17,22 +17,11 @@
     try { localStorage.setItem(themeKey, 'light'); } catch {}
   }
 
-  /* ── wordmark: emblem + corporate lockup, replaces the GeoCoin mark ── */
-  const emblem =
-    '<svg class="brand__mark" viewBox="0 0 40 40" aria-hidden="true">' +
-      '<rect width="40" height="40" rx="9" fill="#165c7d"/>' +
-      '<g fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round">' +
-        '<circle cx="20" cy="20" r="12.5" stroke-dasharray="52 27" transform="rotate(-38 20 20)"/>' +
-        '<circle cx="20" cy="20" r="7.4" stroke-dasharray="20 27" transform="rotate(126 20 20)"/>' +
-      '</g>' +
-      '<circle cx="20" cy="20" r="3.1" fill="#fff"/>' +
-    '</svg>';
-
+  /* ── wordmark: the corporate logo file, replaces the GeoCoin mark ── */
   const brand = document.querySelector('.brand');
   if (brand) {
     brand.innerHTML =
-      emblem +
-      '<span class="brand__name"><b>Cantabria</b><span>Labs</span></span>';
+      '<img class="brand__logo" src="/brand/logo.svg" alt="Cantabria Labs">';
     brand.setAttribute('aria-label', 'Cantabria Labs');
   }
 

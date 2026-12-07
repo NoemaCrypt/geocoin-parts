@@ -17,9 +17,9 @@ type Brand struct {
 type BrandTexts struct {
 	VerifyHint  string // строка под названием продукта
 	PublicCap   string // подпись под открытым QR
-	Scratch      string // заголовок скретч-зоны
-	ScratchHint  string // подсказка под кодом
-	ScratchNote  string // вторая строка подсказки
+	Scratch     string // заголовок скретч-зоны
+	ScratchHint string // подсказка под кодом
+	ScratchNote string // вторая строка подсказки
 	Footer      string // сервисная строка внизу
 }
 
@@ -41,7 +41,8 @@ var DefaultBrand = &Brand{
 // CantabriaBrand — Cantabria Labs: бирюза #165c7d, шапка-плашка, испанский текст.
 var CantabriaBrand = &Brand{
 	Name: "CANTABRIA LABS",
-	Line: "DERMATOLOGÍA · NUTRICIÓN",
+	// логотип клиента уже несёт подпись «celebrate life» — строка справа не нужна
+	Line: "",
 	RGB:  [3]float64{0.086, 0.361, 0.490},
 	Dark: [3]float64{0.043, 0.118, 0.157},
 	Texts: BrandTexts{

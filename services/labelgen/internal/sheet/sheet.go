@@ -21,14 +21,14 @@ const (
 	A4H = 297.0
 
 	// DefaultLabel geometry
-	LabelW    = 90.0
-	LabelH    = 54.0
-	Cols      = 2
-	Rows      = 5
-	MarginX   = 12.5
-	MarginY   = 11.5
-	GapX      = 5.0
-	GapY      = 2.5 // 5×54 + 4×2.5 + поля ≤ 297 — иначе нижний ряд уходит за лист
+	LabelW  = 90.0
+	LabelH  = 54.0
+	Cols    = 2
+	Rows    = 5
+	MarginX = 12.5
+	MarginY = 11.5
+	GapX    = 5.0
+	GapY    = 2.5 // 5×54 + 4×2.5 + поля ≤ 297 — иначе нижний ряд уходит за лист
 )
 
 // Label — данные одной этикетки.
@@ -120,13 +120,17 @@ func drawLabelSVG(b *strings.Builder, l Label, x, y float64, br *Brand) {
 	// шапка: плашка бренда + локап
 	fmt.Fprintf(b, "<rect x=\"%.1f\" y=\"%.1f\" width=\"%.1f\" height=\"9\" fill=\"%s\"/>", x, y, LabelW, c)
 	if br.Emblem {
-		fmt.Fprintf(b, "<g transform=\"translate(%.2f %.2f) scale(0.055)\">%s</g>", x+2.4, y+2.2, emblemSVG())
+		// фирменный логотип клиента: вектор, белым по плашке
+		sc := 5.0 / cantabriaLogoH
+		fmt.Fprintf(b, "<g transform=\"translate(%.2f %.2f) scale(%.4f)\">%s</g>",
+			x+2.8, y+1.9, sc, cantabriaLogoSVG("#ffffff", "#cfe7f0", "#ffffff"))
+	} else {
+		nameSize := autoSize(br.Name, 3.9, LabelW*0.5, 0.62)
+		fmt.Fprintf(b, "<text x=\"%.1f\" y=\"%.1f\" font-size=\"%.2f\" font-weight=\"bold\" letter-spacing=\"0.45\" font-family=\"sans-serif\" fill=\"#fff\" textLength=\"%.1f\" lengthAdjust=\"spacing\">%s</text>",
+			x+11.5, y+6.0, nameSize, svgTextLen(br.Name, nameSize, LabelW*0.5), svgEsc(br.Name))
 	}
-	nameSize := autoSize(br.Name, 3.9, LabelW*0.5, 0.62)
-	fmt.Fprintf(b, "<text x=\"%.1f\" y=\"%.1f\" font-size=\"%.2f\" font-weight=\"bold\" letter-spacing=\"0.45\" font-family=\"sans-serif\" fill=\"#fff\" textLength=\"%.1f\" lengthAdjust=\"spacing\">%s</text>",
-		x+11.5, y+6.0, nameSize, svgTextLen(br.Name, nameSize, LabelW*0.5), svgEsc(br.Name))
 	if br.Line != "" {
-			lineSize := autoSize(br.Line, 2.0, LabelW*0.42, 0.55)
+		lineSize := autoSize(br.Line, 2.0, LabelW*0.42, 0.55)
 		fmt.Fprintf(b, "<text x=\"%.1f\" y=\"%.1f\" font-size=\"%.2f\" letter-spacing=\"0.2\" font-family=\"sans-serif\" fill=\"#e8f4f7\" text-anchor=\"end\" textLength=\"%.1f\" lengthAdjust=\"spacing\">%s</text>",
 			x+LabelW-2.5, y+5.9, lineSize, svgTextLen(br.Line, lineSize, LabelW*0.42), svgEsc(br.Line))
 	}
@@ -292,9 +296,11 @@ func drawQRSVG(b *strings.Builder, data string, x, y, size float64, frame string
 		lx, ly, ls := x+float64(kx)*step, y+float64(kx)*step, float64(k)*step
 		fmt.Fprintf(b, "<rect x=\"%.2f\" y=\"%.2f\" width=\"%.2f\" height=\"%.2f\" rx=\"%.2f\" fill=\"#fff\"/>",
 			lx, ly, ls, ls, ls*0.22)
-		sc := ls * 0.74 / 40
+		// знак логотипа по центру кода: 28.4×21 в системе логотипа
+		const iconW, iconH = 28.4, 21.0
+		sc := (ls * 0.72) / iconW
 		fmt.Fprintf(b, "<g transform=\"translate(%.2f %.2f) scale(%.4f)\">%s</g>",
-			lx+ls*0.13, ly+ls*0.13, sc, emblemBody("#165c7d"))
+			lx+(ls-iconW*sc)/2, ly+(ls-iconH*sc)/2, sc, "<g fill=\"#165c7d\">"+cantabriaIcon+"</g>")
 	}
 }
 
@@ -376,15 +382,19 @@ func drawLabelPDF(c *content, l Label, x, y float64, br *Brand) {
 	// шапка-плашка с локапом
 	c.Rect(x, top-9, LabelW, 9, true)
 	if br.Emblem {
+		// фирменный логотип клиента — вектор, белым по плашке
+		const logoH = 5.0
+		logoW := logoH * cantabriaLogoW / cantabriaLogoH
 		c.SetRGB(1, 1, 1)
-		c.Circle(x+5.2, top-4.5, 2.45)
-		c.SetRGB(br.RGB[0], br.RGB[1], br.RGB[2])
-		c.Circle(x+5.2, top-4.5, 1.75)
+		c.SVGPaths(cantabriaWordmark, x+2.8, top-1.9, logoW, logoH, cantabriaLogoW, cantabriaLogoH)
+		c.SetRGB(0.812, 0.906, 0.941)
+		c.SVGPaths(cantabriaTagline, x+2.8, top-1.9, logoW, logoH, cantabriaLogoW, cantabriaLogoH)
 		c.SetRGB(1, 1, 1)
-		c.Circle(x+5.2, top-4.5, 0.62)
+		c.SVGPaths(cantabriaIcon, x+2.8, top-1.9, logoW, logoH, cantabriaLogoW, cantabriaLogoH)
+	} else {
+		c.SetRGB(1, 1, 1).Font("F2", 10.4)
+		c.TextFit(x+11.2, top-6.0, br.Name, 108-11.2)
 	}
-	c.SetRGB(1, 1, 1).Font("F2", 10.4)
-	c.TextFit(x+11.2, top-6.0, br.Name, 108-11.2)
 	if br.Line != "" {
 		const linePt = 5.2
 		w := textWidthMM("F1", br.Line, linePt)
@@ -493,16 +503,15 @@ func inFinder(i, j, n int) bool {
 func drawFinderPDF(c *content, px, py float64, fx, fy, n int, step float64) {
 	// (fx,fy) — верхний левый угол глазка в модульных координатах
 	x := px + float64(fx)*step
-	top := py + float64(n-fy)*step // верх глазка (мм от низа)
-	c.Rect(x, top-7*step, 7*step, 7*step, true)                 // внешний квадрат
+	top := py + float64(n-fy)*step              // верх глазка (мм от низа)
+	c.Rect(x, top-7*step, 7*step, 7*step, true) // внешний квадрат
 	c.SetGray(1)
-	c.Rect(x+step, top-6*step, 5*step, 5*step, true)             // белое кольцо
+	c.Rect(x+step, top-6*step, 5*step, 5*step, true) // белое кольцо
 	c.SetGray(0)
-	c.Rect(x+2*step, top-5*step, 3*step, 3*step, true)           // центр
+	c.Rect(x+2*step, top-5*step, 3*step, 3*step, true) // центр
 }
 
 // encodeQR — QR level M, максимально «грубая» версия для надёжности печати.
 func encodeQR(data string, withLogo bool) (qrCode, error) {
 	return encodeQRInternal(data, withLogo)
 }
-

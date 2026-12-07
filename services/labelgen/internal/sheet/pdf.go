@@ -91,20 +91,20 @@ func (p *pdfWriter) Build() []byte {
 
 // content — построение страницы: текст (ASCII) и прямоугольники.
 type content struct {
-	buf      bytes.Buffer
-	font     string
-	size     float64
-	gray     float64
-	r, g, b  float64 // RGB-режим (fill+stroke), используется вместе с rgb=true
-	rgb      bool
-	dash     string
-	curFont  string
-	curSize  float64
-	curGray  float64
-	hasGray  bool
+	buf              bytes.Buffer
+	font             string
+	size             float64
+	gray             float64
+	r, g, b          float64 // RGB-режим (fill+stroke), используется вместе с rgb=true
+	rgb              bool
+	dash             string
+	curFont          string
+	curSize          float64
+	curGray          float64
+	hasGray          bool
 	curR, curG, curB float64
-	curRGB   bool
-	hasColor bool
+	curRGB           bool
+	hasColor         bool
 }
 
 // ensureColor — оператор цвета обязателен: без "g/G"/"rg/RG" PDF рисует всё
@@ -287,3 +287,76 @@ func (c *content) Circle(xmm, ymm, rmm float64) *content {
 	return c
 }
 
+// SVGPaths — заливка векторного контура (логотипа) операторами PDF: понимает
+// абсолютные M/L/H/V/C/Z из исходного SVG, точку (0,0) системы контура кладёт
+// в левый верх области (xmm, topmm), ось Y переворачивает (PDF растёт вверх).
+func (c *content) SVGPaths(d string, xmm, topmm, wmm, hmm, sysW, sysH float64) *content {
+	c.ensureColor()
+	sx, sy := wmm/sysW, hmm/sysH
+	X := func(px float64) string { return fmt.Sprintf("%.3f", mm(xmm+px*sx)) }
+	Y := func(py float64) string { return fmt.Sprintf("%.3f", mm(topmm-py*sy)) }
+
+	var cmd byte
+	var nums []float64
+
+	// emit повторяет координаты текущей команды, пока их хватает: в SVG после
+	// первого набора они идут подряд без буквы (M a b c d → M, затем L).
+	emit := func() {
+		need := map[byte]int{'M': 2, 'L': 2, 'H': 1, 'V': 1, 'C': 6}[cmd]
+		for need > 0 && len(nums) >= need {
+			v := nums[:need]
+			nums = nums[need:]
+			switch cmd {
+			case 'M':
+				fmt.Fprintf(&c.buf, "%s %s m\n", X(v[0]), Y(v[1]))
+				cmd = 'L'
+				need = 2
+			case 'L':
+				fmt.Fprintf(&c.buf, "%s %s l\n", X(v[0]), Y(v[1]))
+			case 'H':
+				fmt.Fprintf(&c.buf, "%s %s l\n", X(v[0]), Y(0))
+			case 'V':
+				fmt.Fprintf(&c.buf, "%s %s l\n", X(0), Y(v[0]))
+			case 'C':
+				fmt.Fprintf(&c.buf, "%s %s %s %s %s %s c\n",
+					X(v[0]), Y(v[1]), X(v[2]), Y(v[3]), X(v[4]), Y(v[5]))
+			}
+		}
+	}
+
+	for i := 0; i < len(d); {
+		ch := d[i]
+		switch {
+		case ch == ' ' || ch == ',' || ch == '\n' || ch == '\t' || ch == '\r':
+			i++
+		case ch >= 'A' && ch <= 'Z':
+			if cmd == 'Z' {
+				fmt.Fprintf(&c.buf, "h f\n")
+			}
+			cmd = ch
+			nums = nums[:0]
+			if ch == 'Z' {
+				nums = nil
+			}
+			i++
+			emit()
+		case ch == '-' || ch == '+' || ch == '.' || (ch >= '0' && ch <= '9'):
+			j := i + 1
+			for j < len(d) && (d[j] == '.' || (d[j] >= '0' && d[j] <= '9')) {
+				j++
+			}
+			var f float64
+			if _, err := fmt.Sscanf(d[i:j], "%g", &f); err == nil {
+				nums = append(nums, f)
+			}
+			i = j
+			emit()
+		default:
+			i++
+		}
+	}
+	if cmd != 0 && cmd != 'Z' {
+		fmt.Fprintf(&c.buf, "h f\n")
+	}
+	return c
+}

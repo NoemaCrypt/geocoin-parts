@@ -105,6 +105,8 @@ body {
 /* Header — corporate wordmark instead of the GeoCoin mark */
 .site-header__frame { border-radius: var(--radius); }
 .brand { gap: 12px; font-family: var(--font-display); }
+.brand img.brand__logo { width: auto; height: 30px; flex: none; display: block; filter: none; }
+@media (max-width: 720px) { .brand img.brand__logo { height: 24px; } }
 .brand__mark { width: 42px; height: 42px; flex: none; display: block; }
 .brand__name {
   display: flex;
@@ -181,3 +183,6 @@ button, .action-link, .icon-control, .net-chip { border-radius: 4px; }
   text-transform: none;
   color: var(--gold);
 }
+
+/* тёмная тема: исходный логотип тёмный — на тёмном фоне инвертируем */
+html[data-theme="dark"] .brand__logo { filter: invert(1) brightness(1.6); }
