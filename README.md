@@ -115,6 +115,11 @@ mainnet client node.
   is remembered in `localStorage`. `-brand <name>` re-skins the checker for a
   client from `services/backend/internal/api/web/brands/<name>/` (shipped
   profile: `cantabria` — Cantabria Labs palette, Cabin, Spanish by default).
+  State (unit index, redemptions, scans) lives in Pebble — `-db <dir>`,
+  default `<batches>/geocoin-db`; legacy `spent-state.json` and `scans.jsonl`
+  are imported once on first start. Scans are limited per unit and per
+  address (`-scan-limit-unit`, `-scan-limit-ip`); signed scanner tokens via
+  `-scan-key`.
 - Finance panel: `http://127.0.0.1:8091/` — KPIs, contracts (escrow /
   installments / bonuses), tranche progress, ledger with hash chain and
   checkpoints, settlement report downloads. `-demo` adds simulation buttons
@@ -385,6 +390,11 @@ mainnet-клиент (синхронизация без майнинга).
   `-demo-scan` (стенды). Флаг `-brand <имя>` переодевает чекер под клиента
   профилем из `services/backend/internal/api/web/brands/<имя>/` (вшит профиль
   `cantabria` — палитра Cantabria Labs, Cabin, испанский по умолчанию).
+  Состояние (индекс единиц, погашения, сканы) лежит в Pebble — `-db <каталог>`,
+  по умолчанию `<batches>/geocoin-db`; старые `spent-state.json` и
+  `scans.jsonl` переносятся один раз при первом старте. Сканы ограничены
+  окном на упаковку и адрес (`-scan-limit-unit`, `-scan-limit-ip`), подпись
+  сканера включается флагом `-scan-key`.
 - Панель финансового контура: `http://127.0.0.1:8091/` — KPI, договоры
   (эскроу / рассрочки / бонусы), прогресс траншей, журнал с хеш-цепочкой и
   чекпоинтами, скачивание settlement-отчётов. `-demo` добавляет кнопки

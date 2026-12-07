@@ -501,14 +501,21 @@ func (s *Server) unitState(id string, now int64) unitState {
 		}
 	}
 
-	// риск по логу сканов
+	// риск по сканам: точечное чтение из Pebble, откат на JSONL-лог,
+	// если дисковое состояние выключено
 	recs := []chain.ScanRecord{}
-	_ = chain.ScanLines(s.ScanLog, func(r chain.ScanRecord) error {
-		if r.UnitID == id {
-			recs = append(recs, r)
+	if s.Chain != nil && s.Chain.Store != nil {
+		if got, err := s.Chain.Store.Scans(id); err == nil {
+			recs = got
 		}
-		return nil
-	})
+	} else {
+		_ = chain.ScanLines(s.ScanLog, func(r chain.ScanRecord) error {
+			if r.UnitID == id {
+				recs = append(recs, r)
+			}
+			return nil
+		})
+	}
 	st.ScansTotal = len(recs)
 	dayAgo := now - 24*3600
 	seen := map[string]bool{}
@@ -634,9 +641,17 @@ func (s *Server) handleScan(w http.ResponseWriter, r *http.Request) {
 	rec := chain.ScanRecord{
 		UnitID: req.UnitID, TS: now, Lat: req.Lat, Lon: req.Lon, Source: req.Source,
 	}
-	if err := chain.AppendScan(s.ScanLog, rec); err != nil {
-		http.Error(w, err.Error(), 500)
-		return
+	if s.Chain != nil && s.Chain.Store != nil {
+		if err := s.Chain.Store.AddScan(rec); err != nil {
+			http.Error(w, err.Error(), 500)
+			return
+		}
+	}
+	if s.ScanLog != "" { // JSONL остаётся журналом аудита (append-only)
+		if err := chain.AppendScan(s.ScanLog, rec); err != nil {
+			http.Error(w, err.Error(), 500)
+			return
+		}
 	}
 	writeJSON(w, s.unitState(req.UnitID, now))
 }

@@ -23,10 +23,10 @@ import (
 )
 
 var (
-	ErrUnitNotFound  = errors.New("unit not found in anchored batch")
-	ErrAlreadySpent  = errors.New("unit already redeemed")
-	ErrBadClaimCode  = errors.New("claim code does not match claim_hash")
-	ErrBadProof      = errors.New("merkle proof does not verify against batch_root")
+	ErrUnitNotFound = errors.New("unit not found in anchored batch")
+	ErrAlreadySpent = errors.New("unit already redeemed")
+	ErrBadClaimCode = errors.New("claim code does not match claim_hash")
+	ErrBadProof     = errors.New("merkle proof does not verify against batch_root")
 )
 
 type Batch struct {
@@ -39,16 +39,36 @@ type Batch struct {
 	IssueAddress     string
 	RecipientName    string
 	RecipientAddress string
-	Units map[[32]byte][32]byte // unit_id -> claim_hash
-	Leaves [][32]byte           // листья в порядке units.csv (детерминизм дерева)
-	Spent   map[[32]byte]bool
-	SpentAt map[[32]byte]int64
+	Units            map[[32]byte][32]byte // unit_id -> claim_hash
+	Leaves           [][32]byte            // листья в порядке units.csv (детерминизм дерева)
+	Spent            map[[32]byte]bool
+	SpentAt          map[[32]byte]int64
 }
 
 type Chain struct {
 	Batches   map[string]*Batch
 	trees     map[string]*merkle.Tree // mock: in-memory пруфы для тестовых батчей
-	statePath string                  // JSON-файл состояний погашения (Spent/SpentAt)
+	statePath string                  // legacy JSON-файл состояний погашения
+	// Store — дисковое состояние (Pebble): индекс единиц, погашения, сканы.
+	// nil — режим совместимости (всё в памяти + JSON), нужен только для тестов.
+	Store *Store
+}
+
+// IndexUnits наполняет дисковый индекс единиц при старте (идемпотентно).
+func (c *Chain) IndexUnits() (int, error) {
+	if c.Store == nil {
+		return 0, nil
+	}
+	units := make(map[string]UnitRecord)
+	for _, b := range c.Batches {
+		for uid, ch := range b.Units {
+			units[hex.EncodeToString(uid[:])] = UnitRecord{BatchID: b.ID, ClaimHash: hex.EncodeToString(ch[:])}
+		}
+	}
+	if err := c.Store.PutUnitsBulk(units); err != nil {
+		return 0, err
+	}
+	return len(units), nil
 }
 
 func New() *Chain {
@@ -96,9 +116,9 @@ func LoadBatch(dir string) (*Batch, error) {
 		IssueAddress:     meta.IssueAddress,
 		RecipientName:    meta.RecipientName,
 		RecipientAddress: meta.RecipientAddress,
-		Units: make(map[[32]byte][32]byte, meta.Units),
-		Spent: make(map[[32]byte]bool),
-		SpentAt: make(map[[32]byte]int64),
+		Units:            make(map[[32]byte][32]byte, meta.Units),
+		Spent:            make(map[[32]byte]bool),
+		SpentAt:          make(map[[32]byte]int64),
 	}
 	r := csv.NewReader(bufio.NewReaderSize(f, 1<<20))
 	header, err := r.Read()
@@ -147,6 +167,17 @@ func (c *Chain) Anchor(b *Batch) error {
 
 // ClaimHash возвращает заявленный claim_hash единицы.
 func (c *Chain) ClaimHash(unitID [32]byte) ([32]byte, string, bool) {
+	hexID := hex.EncodeToString(unitID[:])
+	if c.Store != nil {
+		if rec, ok, err := c.Store.Unit(hexID); err == nil && ok {
+			raw, err := hex.DecodeString(rec.ClaimHash)
+			if err == nil && len(raw) == 32 {
+				var ch [32]byte
+				copy(ch[:], raw)
+				return ch, rec.BatchID, true
+			}
+		}
+	}
 	for _, b := range c.Batches {
 		if ch, ok := b.Units[unitID]; ok {
 			return ch, b.ID, true
@@ -172,7 +203,14 @@ func (c *Chain) Redeem(unitID [32]byte, claimCode string, ts int64) error {
 		return ErrUnitNotFound
 	}
 	b := c.Batches[batchID]
-	if b.Spent[unitID] {
+	if c.Store != nil {
+		// дисковое состояние: повторное погашение отсекается атомарно
+		if spent, _, err := c.Store.Spent(hex.EncodeToString(unitID[:])); err != nil {
+			return err
+		} else if spent {
+			return ErrAlreadySpent
+		}
+	} else if b.Spent[unitID] {
 		return ErrAlreadySpent
 	}
 	want := sha256.Sum256(append(append([]byte("geocoin:parts:claim:v1"), unitID[:]...), []byte(claimCode)...))
@@ -182,6 +220,16 @@ func (c *Chain) Redeem(unitID [32]byte, claimCode string, ts int64) error {
 	proof, _, ok := c.Proof(unitID)
 	if !ok || !merkle.VerifyProof(merkle.Leaf(unitID, ch), b.Root, proof) {
 		return ErrBadProof
+	}
+	if c.Store != nil {
+		already, _, err := c.Store.MarkSpent(hex.EncodeToString(unitID[:]), ts)
+		if err != nil {
+			return err
+		}
+		if already {
+			return ErrAlreadySpent
+		}
+		return nil
 	}
 	b.Spent[unitID] = true
 	b.SpentAt[unitID] = ts
@@ -195,8 +243,8 @@ func (c *Chain) SetStatePath(p string) { c.statePath = p }
 
 // LoadSpentState восстанавливает погашенные единицы после перезапуска.
 func (c *Chain) LoadSpentState() {
-	if c.statePath == "" {
-		return
+	if c.statePath == "" || c.Store != nil {
+		return // при дисковом состоянии погашения уже в Pebble
 	}
 	raw, err := os.ReadFile(c.statePath)
 	if err != nil {
@@ -273,6 +321,12 @@ func (c *Chain) Status(unitID [32]byte) (bool, int64, string, bool) {
 	if !ok {
 		return false, 0, "", false
 	}
+	if c.Store != nil {
+		spent, ts, err := c.Store.Spent(hex.EncodeToString(unitID[:]))
+		if err == nil {
+			return spent, ts, batchID, true
+		}
+	}
 	b := c.Batches[batchID]
 	return b.Spent[unitID], b.SpentAt[unitID], batchID, true
 }
@@ -287,13 +341,13 @@ func (c *Chain) BatchRootHex(batchID string) string {
 
 // ScanKind — тип записи скана в JSONL-логе (потоковая запись, append-only).
 type ScanRecord struct {
-	UnitID   string  `json:"unit_id"`
-	TS       int64   `json:"ts"`
-	Lat      float64 `json:"lat"`
-	Lon      float64 `json:"lon"`
-	Source   string  `json:"source"`
-	RiskScore int    `json:"risk_score"`
-	Flags    []string `json:"flags"`
+	UnitID    string   `json:"unit_id"`
+	TS        int64    `json:"ts"`
+	Lat       float64  `json:"lat"`
+	Lon       float64  `json:"lon"`
+	Source    string   `json:"source"`
+	RiskScore int      `json:"risk_score"`
+	Flags     []string `json:"flags"`
 }
 
 // AppendScan дописывает скан в JSONL-лог (bufio, без перечитывания истории).

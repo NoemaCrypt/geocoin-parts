@@ -23,7 +23,7 @@ import (
 
 func main() {
 	batchesDir := flag.String("batches", "provisioning-out", "каталог с подкаталогами батчей")
-	logPath := flag.String("log", "provisioning-out/scans.jsonl", "JSONL-лог сканов")
+	logPath := flag.String("log", "provisioning-out/scans.jsonl", "JSONL-лог сканов (журнал аудита)")
 	addr := flag.String("addr", ":8087", "адрес HTTP")
 
 	// якорение в изолированную ноду degree-load
@@ -31,6 +31,7 @@ func main() {
 	// Включать только когда ВСЕ ноды сети обновлены: пиры на старой версии
 	// отвергнут чекпоинт v3, и якорение встанет.
 	anchorMetadata := flag.Bool("anchor-metadata", false, "чекпоинты версии 3 с метаданными реестра (service discovery)")
+	dbPath := flag.String("db", "", "каталог Pebble-состояния (по умолчанию <batches>/geocoin-db; \"none\" — без диска)")
 	demoScan := flag.Bool("demo-scan", false, "включить кнопку «Демо-скан» в web-checker (только для демо/стендов)")
 	scanLimitUnit := flag.Int("scan-limit-unit", 20, "лимит сканов одной упаковки за окно (0 — без лимита)")
 	scanLimitIP := flag.Int("scan-limit-ip", 120, "лимит сканов с одного адреса за окно (0 — без лимита)")
@@ -50,6 +51,17 @@ func main() {
 	flag.Parse()
 
 	c := chain.New()
+	if *dbPath == "" {
+		*dbPath = filepath.Join(*batchesDir, "geocoin-db")
+	}
+	if *dbPath != "none" {
+		st, err := chain.Open(*dbPath)
+		if err != nil {
+			log.Fatalf("состояние: %v", err)
+		}
+		defer st.Close()
+		c.Store = st
+	}
 	entries, err := os.ReadDir(*batchesDir)
 	if err != nil {
 		log.Fatal(err)
@@ -80,6 +92,26 @@ func main() {
 	// Персистентность погашений: состояния Spent/SpentAt переживают перезапуск.
 	c.SetStatePath(filepath.Join(*batchesDir, "spent-state.json"))
 	c.LoadSpentState()
+
+	// Дисковое состояние: индекс единиц, погашения и сканы в Pebble.
+	// Старые JSON/JSONL подхватываются один раз при первом старте.
+	if c.Store != nil {
+		if n, err := c.IndexUnits(); err != nil {
+			log.Fatalf("индекс единиц: %v", err)
+		} else {
+			log.Printf("индекс единиц: %d (pebble: %s)", n, *dbPath)
+		}
+		if n, err := c.Store.ImportSpentJSON(filepath.Join(*batchesDir, "spent-state.json")); err != nil {
+			log.Printf("миграция погашений: %v", err)
+		} else if n > 0 {
+			log.Printf("миграция погашений из spent-state.json: %d", n)
+		}
+		if n, err := c.Store.ImportScansJSONL(*logPath); err != nil {
+			log.Printf("миграция сканов: %v", err)
+		} else if n > 0 {
+			log.Printf("миграция сканов из %s: %d", *logPath, n)
+		}
+	}
 
 	if *brand != "" && !api.HasBrand(*brand) {
 		log.Fatalf("бренд %q не найден: вшитые профили лежат в internal/api/web/brands", *brand)
