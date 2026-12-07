@@ -97,8 +97,10 @@ func SVGSheet(labels []Label, sheetIdx int, brand *Brand) string {
 	if issTo != "" {
 		sheetTitle += " · " + svgEsc(issTo)
 	}
-	fmt.Fprintf(&b, "<text x=\"%.1f\" y=\"%.1f\" font-size=\"3.2\" fill=\"#888\" font-family=\"monospace\">%s</text>",
-		6.0, 6.5, sheetTitle)
+	// сервисная строка над листом: держим в пределах страницы, иначе режется по краю
+	titleSz := autoSize(sheetTitle, 3.2, A4W-12, 0.62)
+	fmt.Fprintf(&b, "<text x=\"%.1f\" y=\"%.1f\" font-size=\"%.2f\" fill=\"#888\" font-family=\"monospace\">%s</text>",
+		6.0, 6.5, titleSz, sheetTitle)
 
 	for i, l := range labels {
 		x, y := gridPosSVG(i)
@@ -120,11 +122,13 @@ func drawLabelSVG(b *strings.Builder, l Label, x, y float64, br *Brand) {
 	if br.Emblem {
 		fmt.Fprintf(b, "<g transform=\"translate(%.2f %.2f) scale(0.055)\">%s</g>", x+2.4, y+2.2, emblemSVG())
 	}
-	fmt.Fprintf(b, "<text x=\"%.1f\" y=\"%.1f\" font-size=\"3.9\" font-weight=\"bold\" letter-spacing=\"0.45\" font-family=\"sans-serif\" fill=\"#fff\" textLength=\"%.1f\" lengthAdjust=\"spacing\">%s</text>",
-		x+11.5, y+6.0, svgTextLen(br.Name, 3.9, LabelW*0.5), svgEsc(br.Name))
+	nameSize := autoSize(br.Name, 3.9, LabelW*0.5, 0.62)
+	fmt.Fprintf(b, "<text x=\"%.1f\" y=\"%.1f\" font-size=\"%.2f\" font-weight=\"bold\" letter-spacing=\"0.45\" font-family=\"sans-serif\" fill=\"#fff\" textLength=\"%.1f\" lengthAdjust=\"spacing\">%s</text>",
+		x+11.5, y+6.0, nameSize, svgTextLen(br.Name, nameSize, LabelW*0.5), svgEsc(br.Name))
 	if br.Line != "" {
-		fmt.Fprintf(b, "<text x=\"%.1f\" y=\"%.1f\" font-size=\"2.0\" letter-spacing=\"0.2\" font-family=\"sans-serif\" fill=\"#e8f4f7\" text-anchor=\"end\" textLength=\"%.1f\" lengthAdjust=\"spacing\">%s</text>",
-			x+LabelW-2.5, y+5.9, svgTextLen(br.Line, 2.0, LabelW*0.42), svgEsc(br.Line))
+			lineSize := autoSize(br.Line, 2.0, LabelW*0.42, 0.55)
+		fmt.Fprintf(b, "<text x=\"%.1f\" y=\"%.1f\" font-size=\"%.2f\" letter-spacing=\"0.2\" font-family=\"sans-serif\" fill=\"#e8f4f7\" text-anchor=\"end\" textLength=\"%.1f\" lengthAdjust=\"spacing\">%s</text>",
+			x+LabelW-2.5, y+5.9, lineSize, svgTextLen(br.Line, lineSize, LabelW*0.42), svgEsc(br.Line))
 	}
 
 	// название продукта и подсказка
@@ -132,10 +136,12 @@ func drawLabelSVG(b *strings.Builder, l Label, x, y float64, br *Brand) {
 	if title == "" {
 		title = l.BatchName
 	}
-	fmt.Fprintf(b, "<text x=\"%.1f\" y=\"%.1f\" font-size=\"3.6\" font-weight=\"bold\" font-family=\"sans-serif\" fill=\"%s\" textLength=\"%.1f\" lengthAdjust=\"spacingAndGlyphs\">%s</text>",
-		x+3, y+14.6, dark, svgTextLen(title, 3.6, LabelW-6), svgEsc(title))
-	fmt.Fprintf(b, "<text x=\"%.1f\" y=\"%.1f\" font-size=\"2.3\" font-family=\"sans-serif\" fill=\"#5a6f78\" textLength=\"%.1f\" lengthAdjust=\"spacingAndGlyphs\">%s</text>",
-		x+3, y+18.4, svgTextLen(br.Texts.VerifyHint, 2.3, LabelW-6), svgEsc(br.Texts.VerifyHint))
+	titleSize := autoSize(title, 3.6, LabelW-6, 0.56)
+	fmt.Fprintf(b, "<text x=\"%.1f\" y=\"%.1f\" font-size=\"%.2f\" font-weight=\"bold\" font-family=\"sans-serif\" fill=\"%s\" textLength=\"%.1f\" lengthAdjust=\"spacingAndGlyphs\">%s</text>",
+		x+3, y+14.6, titleSize, dark, svgTextLen(title, titleSize, LabelW-6), svgEsc(title))
+	hintSize := autoSize(br.Texts.VerifyHint, 2.3, LabelW-6, 0.52)
+	fmt.Fprintf(b, "<text x=\"%.1f\" y=\"%.1f\" font-size=\"%.2f\" font-family=\"sans-serif\" fill=\"#5a6f78\" textLength=\"%.1f\" lengthAdjust=\"spacingAndGlyphs\">%s</text>",
+		x+3, y+18.4, hintSize, svgTextLen(br.Texts.VerifyHint, hintSize, LabelW-6), svgEsc(br.Texts.VerifyHint))
 	fmt.Fprintf(b, "<text x=\"%.1f\" y=\"%.1f\" font-size=\"2.1\" font-family=\"monospace\" fill=\"#8b9ba1\" textLength=\"%.1f\" lengthAdjust=\"spacingAndGlyphs\">batch %s · unit %s…</text>",
 		x+3, y+21.4, LabelW-6, svgEsc(l.BatchName), l.Serial)
 
@@ -147,23 +153,28 @@ func drawLabelSVG(b *strings.Builder, l Label, x, y float64, br *Brand) {
 	drawQRSVG(b, outerData, x+3, y+23.5, 26, c, true)
 
 	// подпись под открытым QR
-	fmt.Fprintf(b, "<text x=\"%.1f\" y=\"%.1f\" font-size=\"2.15\" letter-spacing=\"0.15\" font-family=\"sans-serif\" fill=\"%s\" textLength=\"%.1f\" lengthAdjust=\"spacing\">%s</text>",
-		x+3, y+52.4, c, LabelW*0.5, svgEsc(br.Texts.PublicCap))
+	capSize := autoSize(br.Texts.PublicCap, 2.15, LabelW*0.5, 0.52)
+	fmt.Fprintf(b, "<text x=\"%.1f\" y=\"%.1f\" font-size=\"%.2f\" letter-spacing=\"0.15\" font-family=\"sans-serif\" fill=\"%s\" textLength=\"%.1f\" lengthAdjust=\"spacing\">%s</text>",
+		x+3, y+52.4, capSize, c, LabelW*0.5, svgEsc(br.Texts.PublicCap))
 
 	// скретч-зона (справа)
 	sx, sy, sw, sh := x+34, y+23.5, LabelW-34-3, 25.0
 	fmt.Fprintf(b, "<rect x=\"%.1f\" y=\"%.1f\" width=\"%.1f\" height=\"%.1f\" rx=\"1.2\" fill=\"#f5f8f9\" stroke=\"%s\" stroke-width=\"0.3\" stroke-dasharray=\"1.4 1\"/>", sx, sy, sw, sh, c)
-	fmt.Fprintf(b, "<text x=\"%.1f\" y=\"%.1f\" font-size=\"2.05\" font-weight=\"bold\" font-family=\"sans-serif\" fill=\"%s\" textLength=\"%.1f\" lengthAdjust=\"spacingAndGlyphs\">%s</text>",
-		sx+2, sy+3.0, c, svgTextLen(br.Texts.Scratch, 2.05, sw-4), svgEsc(br.Texts.Scratch))
+	scratchSize := autoSize(br.Texts.Scratch, 2.05, sw-4, 0.52)
+	fmt.Fprintf(b, "<text x=\"%.1f\" y=\"%.1f\" font-size=\"%.2f\" font-weight=\"bold\" font-family=\"sans-serif\" fill=\"%s\" textLength=\"%.1f\" lengthAdjust=\"spacingAndGlyphs\">%s</text>",
+		sx+2, sy+3.0, scratchSize, c, svgTextLen(br.Texts.Scratch, scratchSize, sw-4), svgEsc(br.Texts.Scratch))
 	scratchData := l.RedeemURL
 	if scratchData == "" { // фолбэк для старых батчей без RedeemURL
 		scratchData = strings.ReplaceAll(l.ClaimCode, "-", "")
 	}
 	drawQRSVG(b, scratchData, sx+2.2, sy+5.3, 13.6, svgColor(br.Dark), false)
-	fmt.Fprintf(b, "<text x=\"%.1f\" y=\"%.1f\" font-size=\"2.4\" font-family=\"monospace\" fill=\"%s\" textLength=\"%.1f\" lengthAdjust=\"spacingAndGlyphs\">%s</text>",
-		sx+18.5, sy+9.2, dark, sw-20.5, l.ClaimCode)
-	fmt.Fprintf(b, "<text x=\"%.1f\" y=\"%.1f\" font-size=\"1.75\" font-family=\"sans-serif\" fill=\"#5a6f78\">%s</text>", sx+18.5, sy+12.4, svgEsc(br.Texts.ScratchHint))
-	fmt.Fprintf(b, "<text x=\"%.1f\" y=\"%.1f\" font-size=\"1.75\" font-family=\"sans-serif\" fill=\"#5a6f78\">%s</text>", sx+18.5, sy+14.9, svgEsc(br.Texts.ScratchNote))
+	codeSize := autoSize(l.ClaimCode, 2.4, sw-20.5, 0.62)
+	fmt.Fprintf(b, "<text x=\"%.1f\" y=\"%.1f\" font-size=\"%.2f\" font-family=\"monospace\" fill=\"%s\" textLength=\"%.1f\" lengthAdjust=\"spacingAndGlyphs\">%s</text>",
+		sx+18.5, sy+9.2, codeSize, dark, sw-20.5, svgEsc(l.ClaimCode))
+	hintSz := autoSize(br.Texts.ScratchHint, 1.75, sw-20.5, 0.5)
+	noteSz := autoSize(br.Texts.ScratchNote, 1.75, sw-20.5, 0.5)
+	fmt.Fprintf(b, "<text x=\"%.1f\" y=\"%.1f\" font-size=\"%.2f\" font-family=\"sans-serif\" fill=\"#5a6f78\">%s</text>", sx+18.5, sy+12.4, hintSz, svgEsc(br.Texts.ScratchHint))
+	fmt.Fprintf(b, "<text x=\"%.1f\" y=\"%.1f\" font-size=\"%.2f\" font-family=\"sans-serif\" fill=\"#5a6f78\">%s</text>", sx+18.5, sy+14.9, noteSz, svgEsc(br.Texts.ScratchNote))
 	fmt.Fprintf(b, "<text x=\"%.1f\" y=\"%.1f\" font-size=\"1.7\" font-family=\"sans-serif\" fill=\"#8b9ba1\">Cantabria Labs SL · celebrate life</text>", sx+18.5, sy+22.8)
 
 	// низ: сервисная строка бренда
@@ -181,6 +192,21 @@ func emblemPDF(c *content, cx, cy, r float64) {
 	c.StrokeWidth(r * 0.26)
 	c.Arc(cx, cy, r*0.36, 126, 281)
 	c.Circle(cx, cy, r*0.17)
+}
+
+// autoSize — кегль, при котором строка влезает в maxMM. Браузеры игнорируют
+// textLength с lengthAdjust="spacingAndGlyphs" (проверено на печатных листах:
+// код активации выезжал за скретч-зону), поэтому размер подгоняем сами, а
+// textLength оставляем как верхнюю границу для тех, кто его соблюдает.
+// perChar — доля кегля на символ для конкретного семейства.
+func autoSize(text string, base, maxMM, perChar float64) float64 {
+	if text == "" || perChar <= 0 {
+		return base
+	}
+	if fit := maxMM / (float64(len([]rune(text))) * perChar); fit < base {
+		return fit
+	}
+	return base
 }
 
 // svgTextLen — длина textLength: только ограничивает, но не растягивает строку.
@@ -325,7 +351,12 @@ func PDFSheet(p *pdfWriter, labels []Label, sheetIdx int, brand *Brand) {
 		if issTo != "" {
 			sheetTitle += " - " + ascii(issTo)
 		}
-		c.Font("F1", 7).SetGray(0.5).Text(6, A4H-6, sheetTitle).SetGray(0)
+		// тот же предел ширины, что и в SVG: строка не должна резаться о край листа
+		titlePt := 7.0
+		if w := textWidthMM("F1", sheetTitle, titlePt); w > A4W-12 {
+			titlePt *= (A4W - 12) / w
+		}
+		c.Font("F1", titlePt).SetGray(0.5).Text(6, A4H-6, sheetTitle).SetGray(0)
 		for i, l := range labels {
 			x, y := gridPosPDF(i)
 			drawLabelPDF(c, l, x, y, br)
