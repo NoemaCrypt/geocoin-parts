@@ -1,15 +1,23 @@
 #!/usr/bin/env python3
-"""Сборка клиентского документа (PDF + DOCX) из Markdown.
+"""Сборка клиентских документов GeoCoin Parts.
 
-    python3 scripts/build-proposal.py [--md docs/GeoCoin-B2B-pharma-proposal-v3.md]
+Два независимых документа (русский и испанский) собираются из HTML с общим
+стилем, техническое приложение v3 — из Markdown:
 
-Источник истины — Markdown рядом с готовыми файлами; скриншоты лежат в
-docs/proposal-figures/. Зависимости: pandoc (pip install pypandoc_binary) для
-DOCX и weasyprint для PDF.
+    docs/proposal/ru.html + es.html + style.css  ->  GeoCoin-Parts-{ru,es}.pdf
+    docs/GeoCoin-B2B-pharma-proposal-v3.md       ->  ...-v3.pdf + .docx
 
     python3 -m venv /tmp/docvenv
     /tmp/docvenv/bin/pip install pypandoc_binary weasyprint
-    /tmp/docvenv/bin/python scripts/build-proposal.py
+    /tmp/docvenv/bin/python scripts/build-proposal.py            # всё
+    /tmp/docvenv/bin/python scripts/build-proposal.py --only ru  # только русский
+
+Для PDF нужны шрифты Manrope и Oswald (в репозитории они лежат как woff2 для
+веб-панелей); в систему их ставят один раз:
+
+    curl -LO https://raw.githubusercontent.com/google/fonts/main/ofl/manrope/Manrope%5Bwght%5D.ttf
+    curl -LO https://raw.githubusercontent.com/google/fonts/main/ofl/oswald/Oswald%5Bwght%5D.ttf
+    cp Manrope.ttf Oswald.ttf ~/.fonts/ && fc-cache -f ~/.fonts
 """
 
 import argparse
@@ -105,16 +113,34 @@ def build_docx(md: str, out: pathlib.Path) -> None:
                                       '--metadata', 'lang=ru'])
 
 
+def build_client_pdf(html: pathlib.Path, out: pathlib.Path) -> None:
+    from weasyprint import HTML
+
+    HTML(str(html), base_url=str(html.parent)).write_pdf(str(out))
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
+    ap.add_argument('--only', choices=['ru', 'es', 'tech'], help='собрать один документ')
     ap.add_argument('--md', default=str(DOCS / 'GeoCoin-B2B-pharma-proposal-v3.md'))
     args = ap.parse_args()
-    src = pathlib.Path(args.md)
-    md = src.read_text()
-    stem = src.with_suffix('')
-    build_pdf(md, stem.with_suffix('.pdf'))
-    build_docx(md, stem.with_suffix('.docx'))
-    print('built', stem.with_suffix('.pdf').name, '+', stem.with_suffix('.docx').name)
+
+    if args.only in (None, 'ru', 'es'):
+        for lang, name in (('ru', 'GeoCoin-Parts-predlozhenie-RU.pdf'),
+                           ('es', 'GeoCoin-Parts-propuesta-ES.pdf')):
+            if args.only and args.only != lang:
+                continue
+            out = DOCS / name
+            build_client_pdf(DOCS / 'proposal' / f'{lang}.html', out)
+            print('built', out.name)
+
+    if args.only in (None, 'tech'):
+        src = pathlib.Path(args.md)
+        md = src.read_text()
+        stem = src.with_suffix('')
+        build_pdf(md, stem.with_suffix('.pdf'))
+        build_docx(md, stem.with_suffix('.docx'))
+        print('built', stem.with_suffix('.pdf').name, '+', stem.with_suffix('.docx').name)
 
 
 if __name__ == '__main__':

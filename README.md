@@ -66,7 +66,8 @@ The core protection is cryptographic, not behavioral:
 | `docs/CHECKPOINT_V3_ACTIVATION_RU.md` | Checkpoint v3 (registry metadata) activation plan — frozen until a coordinated network upgrade |
 | `docs/checker-screenshot.png` | Web checker screenshot |
 | `docs/finance-screenshot.png` | Finance contour panel screenshot (escrow / installments / bonuses, ledger) |
-| `docs/GeoCoin-B2B-pharma-proposal-v3.{pdf,docx,md}` | Pharma B2B client proposal v3 (RU + ES), figures in `docs/proposal-figures/` |
+| `docs/GeoCoin-B2B-pharma-proposal-v3.{pdf,docx,md}` | Pharma B2B technical annex v3 (RU + ES), figures in `docs/proposal-figures/` |
+| `docs/GeoCoin-Parts-{predlozhenie-RU,propuesta-ES}.pdf` | Client proposal, business edition: one document per language (sources in `docs/proposal/`) |
 | `docs/cantabria-qr/` | Branded QR codes and ES presentation cards for the Cantabria Labs pilot |
 | `docs/cantabria-labels/` | Cantabria Labs print-label profile previews (`labelgen -brand cantabria`) |
 | `schemas/` | Metadata schemas (`com.geocoin.parts.unit/v1`, custody/v1, canonical CBOR) |
@@ -167,9 +168,15 @@ the demo (production: `BATCH_SIDECHAIN_CHECKPOINT` with SCP2 proofs).
 
 ## Pharma B2B client document (v2, Dec 2026)
 
-The client proposal [GeoCoin-B2B-pharma-proposal-v3.pdf](docs/GeoCoin-B2B-pharma-proposal-v3.pdf)
-(RU + ES, editable DOCX and Markdown source next to it) is built on this
-repository. Key excerpts:
+Two one-language client documents built on this repository (sources in
+`docs/proposal/`, rebuild with `scripts/build-proposal.py`):
+
+- [GeoCoin-Parts-predlozhenie-RU.pdf](docs/GeoCoin-Parts-predlozhenie-RU.pdf) — Russian, business edition;
+- [GeoCoin-Parts-propuesta-ES.pdf](docs/GeoCoin-Parts-propuesta-ES.pdf) — Spanish, business edition.
+
+A technical annex with the full protocol description and its limitations —
+[GeoCoin-B2B-pharma-proposal-v3.pdf](docs/GeoCoin-B2B-pharma-proposal-v3.pdf)
+(RU + ES, DOCX and Markdown source next to it). Key excerpts:
 
 **Problem.** Pharma faces three risks at once: counterfeit entering pharmacy
 chains, uncontrolled cross-region diversion ("grey" export), and long payment
@@ -420,9 +427,15 @@ Risk engine (дополнительный слой поверх хэш-осно�
 
 ## Клиентский документ: фарма B2B (v2, декабрь 2026)
 
-Клиентское предложение [GeoCoin-B2B-pharma-proposal-v3.pdf](docs/GeoCoin-B2B-pharma-proposal-v3.pdf)
-(RU + ES; рядом исходник .md, DOCX и скриншоты стенда)
-построено на этом репозитории. Ключевые выписки:
+Два клиентских документа на одном языке (исходники в `docs/proposal/`,
+сборка — `scripts/build-proposal.py`):
+
+- [GeoCoin-Parts-predlozhenie-RU.pdf](docs/GeoCoin-Parts-predlozhenie-RU.pdf) — русская деловая версия;
+- [GeoCoin-Parts-propuesta-ES.pdf](docs/GeoCoin-Parts-propuesta-ES.pdf) — испанская деловая версия.
+
+Техническое приложение с полным описанием протокола и его ограничений —
+[GeoCoin-B2B-pharma-proposal-v3.pdf](docs/GeoCoin-B2B-pharma-proposal-v3.pdf)
+(RU + ES; рядом исходник .md, DOCX и скриншоты стенда). Ключевые выписки:
 
 **Проблема.** У фармрынка три риска сразу: фальсификат в аптечных сетях,
 неконтролируемый переток препаратов между регионами («серый» экспорт) и
