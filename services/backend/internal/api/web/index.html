@@ -265,6 +265,24 @@
     .actions { flex-direction: column; }
     .stats { gap: 8px; }
     .stat .n { font-size: 18px; }
+    /* длинные hex-строки (batch_root, unit_id, txid) не должны выезжать за карточку */
+    .verdict { overflow-wrap: anywhere; }
+    .verdict code, .meta code, .custody code { word-break: break-all; }
+    .site-header { padding: 10px 12px 0; }
+    .site-header__frame { gap: 10px; min-height: 58px; padding: 6px 10px 6px 12px; }
+    .brand { font-size: 20px; gap: 8px; }
+    .brand img { width: 32px; height: 32px; }
+    .icon-control--wide { padding-inline: 8px; }
+    .theme-toggle { width: 36px; height: 36px; }
+    /* на телефоне blur дорог, а полупрозрачная плашка просвечивает контентом:
+       делаем шапку непрозрачной, страницу не «просвечивает» сквозь неё */
+    .site-header__frame { background: var(--page); backdrop-filter: none; }
+  }
+  @media (max-width: 400px) {
+    .brand { font-size: 18px; letter-spacing: -0.01em; }
+    .brand small { font-size: 10px; letter-spacing: 0.1em; }
+    .language-switcher__chevron { display: none; }
+    .site-header__frame { gap: 8px; }
   }
 </style>
 </head>
