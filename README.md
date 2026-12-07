@@ -64,6 +64,8 @@ The core protection is cryptographic, not behavioral:
 | `docs/B2B_FOUNDATION_RU.md` | B2B products ↔ L1 contract (policy, metadata hash, scope) |
 | `docs/BLOCKCHAIN_CAPABILITIES_RU.md` | L1 capabilities: NFT, sidechains, multi-signature |
 | `docs/CHECKPOINT_V3_ACTIVATION_RU.md` | Checkpoint v3 (registry metadata) activation plan — frozen until a coordinated network upgrade |
+| `docs/checker-screenshot.png` | Web checker screenshot |
+| `docs/finance-screenshot.png` | Finance contour panel screenshot (escrow / installments / bonuses, ledger) |
 | `schemas/` | Metadata schemas (`com.geocoin.parts.unit/v1`, custody/v1, canonical CBOR) |
 | `libs/merkle/` | Shared Merkle module: streaming reduction, canonical pairing, proofs, tests |
 | `services/provisioning/` | Streaming batch generator: unit_id + claim_code (Base58), batch_root |
@@ -122,6 +124,10 @@ mainnet client node.
   `localStorage` under `geocoin-locale`); ledger and tranche notes travel
   as codes (`note_key` / `note_args`) so amounts, dates and reasons follow
   the selected locale while the canonical Russian text stays in exports.
+
+![GeoCoin Parts web checker](docs/checker-screenshot.png)
+
+![GeoCoin Parts finance contour panel — KPIs in EUR, contract balances and the ledger hash chain](docs/finance-screenshot.png)
 
 ## Backend API (summary)
 
@@ -278,6 +284,8 @@ GeoCoin**: оно подключается к полному узлу GeoCoin п
 | `docs/B2B_FOUNDATION_RU.md` | Контракт B2B-продуктов с L1 (policy, metadata hash, scope) |
 | `docs/BLOCKCHAIN_CAPABILITIES_RU.md` | Возможности L1: NFT, сайдчейны, мультиподписи |
 | `docs/CHECKPOINT_V3_ACTIVATION_RU.md` | План включения чекпоинтов v3 (metadata реестра) — заморожен до координированного обновления сети |
+| `docs/checker-screenshot.png` | Скриншот web-checker |
+| `docs/finance-screenshot.png` | Скриншот панели финансового контура (эскроу / рассрочки / бонусы, журнал) |
 | `schemas/` | Схемы метаданных (`com.geocoin.parts.unit/v1`, custody/v1, canonical CBOR) |
 | `libs/merkle/` | Общий Merkle-модуль: потоковая редукция, canonical-паринг, пруфы, тесты |
 | `services/provisioning/` | Потоковый генератор батчей: unit_id + claim_code (Base58), batch_root |
