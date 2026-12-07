@@ -68,7 +68,7 @@ log "Сценарий А: эскроу DvP (сумма контракта 48 000
 curl -sf -X POST "$FIN/api/finance/escrow" -H 'Content-Type: application/json' -d '{
   "batch_id": "'"$BATCH_ID"'", "sum_major": 48000, "currency": "EUR",
   "manufacturer": "Cantabria Labs SL", "distributor": "Distribuidor oficial, Madrid",
-  "zone": {"dealer_id": "dist-madrid", "name": "Мадрид", "country": "ES"},
+  "zone": {"dealer_id": "dist-madrid", "name": "Madrid", "country": "ES"},
   "auto_release": true}' | py 'd["contract"]["id"]' > "$OUT/esc.id"
 ESC=$(cat "$OUT/esc.id"); echo "  эскроу: $ESC (статус draft)"
 
@@ -76,7 +76,7 @@ log "Сценарий Б: рассрочка 90 дней, транши 25%→30%
 curl -sf -X POST "$FIN/api/finance/installment" -H 'Content-Type: application/json' -d '{
   "batch_id": "'"$BATCH_ID"'", "sum_major": 24000, "currency": "EUR", "term_days": 90,
   "manufacturer": "Cantabria Labs SL", "distributor": "Distribuidor oficial, Madrid",
-  "zone": {"dealer_id": "dist-madrid", "name": "Мадрид", "country": "ES"},
+  "zone": {"dealer_id": "dist-madrid", "name": "Madrid", "country": "ES"},
   "tranches": [{"redeem_pct": 25, "pay_pct": 30}, {"redeem_pct": 50, "pay_pct": 30}, {"redeem_pct": 75, "pay_pct": 40}]}' \
   | py 'd["contract"]["id"]' > "$OUT/ins.id"
 INS=$(cat "$OUT/ins.id"); echo "  рассрочка: $INS"
@@ -96,7 +96,7 @@ curl -sf -X POST "$FIN/api/finance/escrow/$ESC/lock" -d '{}' | py 'd["contract"]
 log "Отгрузка: custody-перевод партии дистрибьютору (приёмка на складе Мадрид)"
 curl -sf -X POST "$API/api/custody/transfer" -H 'Content-Type: application/json' -d '{
   "batch_id": "'"$BATCH_ID"'",
-  "zone": {"dealer_id": "dist-madrid", "name": "Мадрид", "country": "ES", "lat": 40.4168, "lon": -3.7038, "radius_km": 600}}' | py 'd["ok"]'
+  "zone": {"dealer_id": "dist-madrid", "name": "Madrid", "country": "ES", "lat": 40.4168, "lon": -3.7038, "radius_km": 600}}' | py 'd["ok"]'
 
 sleep 3  # сверка finance → приёмка → авто-выплата + settlement-отчёт
 curl -sf "$FIN/api/finance/contract/$ESC" | py '"  статус эскроу: "+d["contract"]["status"]+" · выплата: "+str(d["contract"]["released_at"]>0)'
@@ -139,7 +139,7 @@ log "Серый экспорт: следующие 20 НЕпроданных у�
 PL_UNITS=$(head -n 71 "$BATCH_DIR/units.csv" | tail -n 20 | cut -d, -f1)
 for u in $PL_UNITS; do
   curl -sf -X POST "$API/api/custody/transfer" -H 'Content-Type: application/json' \
-    -d '{"unit_id": "'"$u"'", "zone": {"dealer_id": "dist-casablanca", "name": "Касабланка", "country": "MA", "lat": 33.5731, "lon": -7.5898, "radius_km": 150}}' >/dev/null
+    -d '{"unit_id": "'"$u"'", "zone": {"dealer_id": "dist-casablanca", "name": "Casablanca", "country": "MA", "lat": 33.5731, "lon": -7.5898, "radius_km": 150}}' >/dev/null
 done
 redeem 20 "$BATCH_DIR/secrets.tsv"
 sleep 3

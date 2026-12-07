@@ -115,7 +115,11 @@ mainnet client node.
 - Finance panel: `http://127.0.0.1:8091/` — KPIs, contracts (escrow /
   installments / bonuses), tranche progress, ledger with hash chain and
   checkpoints, settlement report downloads. `-demo` adds simulation buttons
-  for batch `DEMO-LOT-0001`.
+  for batch `DEMO-LOT-0001`. The panel is multilingual on the same five
+  locales and switcher as the checker (RU / EN / DE / ES / ZH, choice in
+  `localStorage` under `geocoin-locale`); ledger and tranche notes travel
+  as codes (`note_key` / `note_args`) so amounts, dates and reasons follow
+  the selected locale while the canonical Russian text stays in exports.
 
 ![GeoCoin Parts web checker, Cantabria Labs pilot branding](docs/checker-screenshot.png)
 

@@ -203,9 +203,9 @@ func TestLedgerIntegrity(t *testing.T) {
 	dir := t.TempDir()
 	path := dir + "/ledger.json"
 	led := NewLedger(path)
-	_, _ = led.Post("escrow:C1", "dist:D", 100_00, "EUR", EntryEscrowLock, "C1", "")
-	_, _ = led.Post("mfr:M", "escrow:C1", 100_00, "EUR", EntryEscrowRelease, "C1", "")
-	_, _ = led.Post("bonus:pool:B", "bonus:accrued:CH", 5_00, "EUR", EntryBonusAccrual, "B", "")
+	_, _ = led.Post("escrow:C1", "dist:D", 100_00, "EUR", EntryEscrowLock, "C1", Note{})
+	_, _ = led.Post("mfr:M", "escrow:C1", 100_00, "EUR", EntryEscrowRelease, "C1", Note{})
+	_, _ = led.Post("bonus:pool:B", "bonus:accrued:CH", 5_00, "EUR", EntryBonusAccrual, "B", Note{})
 	// дебет == кредит
 	var debit, credit Money
 	for _, v := range led.Balances() {

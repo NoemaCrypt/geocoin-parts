@@ -53,7 +53,9 @@ type Tranche struct {
 	Status    string `json:"status"`
 	Amount    Money  `json:"amount"` // фиксируется при переводе в payable
 	PaidAt    int64  `json:"paid_at,omitempty"`
-	Note      string `json:"note,omitempty"` // причина перевода (порог/срок)
+	Note      string   `json:"note,omitempty"` // причина перевода (порог/срок)
+	NoteKey   string   `json:"note_key,omitempty"`
+	NoteArgs  []string `json:"note_args,omitempty"`
 }
 
 // Zone — геозона стороны договора (совместима с DealerZone учётного контура).

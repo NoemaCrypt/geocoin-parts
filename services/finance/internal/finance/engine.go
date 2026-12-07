@@ -19,6 +19,7 @@ import (
         "fmt"
         "log"
         "os"
+        "strconv"
         "sync"
         "time"
 )
@@ -104,7 +105,7 @@ func (e *Engine) reconcileEscrow(c *Contract, st *BatchState) {
         c.AcceptedAt = time.Now().Unix()
         e.Logf("эскроу %s: партия принята в геозоне %s (%s)", c.ID, c.Zone.DealerID, c.Zone.Country)
         if c.AutoRelease {
-                _, err := e.releaseLocked(c, "авто-выплата: приёмка подтверждена custody-чекпоинтом учётного контура")
+                _, err := e.releaseLocked(c, Note{Text: "авто-выплата: приёмка подтверждена custody-чекпоинтом учётного контура", Key: "note.releaseAuto"})
                 if err != nil {
                         e.Logf("эскроу %s: авто-выплата: %v", c.ID, err)
                 }
@@ -113,7 +114,7 @@ func (e *Engine) reconcileEscrow(c *Contract, st *BatchState) {
 
 // releaseLocked — проводка выплаты производителю (общая для авто и ручной).
 // Вызывается под мьютексом движка.
-func (e *Engine) releaseLocked(c *Contract, note string) (Entry, error) {
+func (e *Engine) releaseLocked(c *Contract, note Note) (Entry, error) {
         if c.Status != StatusAccepted {
                 return Entry{}, ErrNotPayable
         }
@@ -125,7 +126,7 @@ func (e *Engine) releaseLocked(c *Contract, note string) (Entry, error) {
         // фиксируем и его, чтобы балансы сходились.
         if bal := e.led.Balances()[c.AccountEscrow()+"|"+c.Currency]; bal < c.Sum {
                 if _, err := e.led.Post(c.AccountEscrow(), c.AccountDist(), c.Sum-bal, c.Currency,
-                        EntryEscrowLock, c.ID, "докрытие депозита эскроу перед выплатой"); err != nil {
+                        EntryEscrowLock, c.ID, Note{Text: "докрытие депозита эскроу перед выплатой", Key: "note.escrowTopup"}); err != nil {
                         return Entry{}, err
                 }
         }
@@ -151,7 +152,7 @@ func (e *Engine) ReleaseEscrow(id string) (Entry, error) {
         if !ok || c.Kind != KindEscrow {
                 return Entry{}, fmt.Errorf("эскроу %s не найден", id)
         }
-        return e.releaseLocked(c, "выплата по команде оператора (приёмка подтверждена)")
+        return e.releaseLocked(c, Note{Text: "выплата по команде оператора (приёмка подтверждена)", Key: "note.releaseManual"})
 }
 
 // CancelEscrow — отмена эскроу: возврат депозита дистрибьютору.
@@ -169,7 +170,7 @@ func (e *Engine) CancelEscrow(id, reason string) error {
         bal := e.led.Balances()[c.AccountEscrow()+"|"+c.Currency]
         if bal > 0 {
                 if _, err := e.led.Post(c.AccountDist(), c.AccountEscrow(), bal, c.Currency,
-                        EntryEscrowCancel, c.ID, "возврат депозита: "+reason); err != nil {
+                        EntryEscrowCancel, c.ID, Note{Text: "возврат депозита: " + reason, Key: "note.escrowCancel", Args: []string{reason}}); err != nil {
                         return err
                 }
         }
@@ -191,7 +192,7 @@ func (e *Engine) LockEscrow(id string) error {
                 return ErrNotPayable
         }
         if _, err := e.led.Post(c.AccountEscrow(), c.AccountDist(), c.Sum, c.Currency,
-                EntryEscrowLock, c.ID, "депозит дистрибьютора заблокирован под поставку"); err != nil {
+                EntryEscrowLock, c.ID, Note{Text: "депозит дистрибьютора заблокирован под поставку", Key: "note.escrowLock"}); err != nil {
                 return err
         }
         c.Status = StatusLocked
@@ -219,15 +220,19 @@ func (e *Engine) reconcileInstallment(c *Contract, st *BatchState) {
                         t.Status = TranchePayable
                         t.Amount = amounts[i]
                         t.Note = fmt.Sprintf("порог %d%% выбытия достигнут (факт %d%%)", t.RedeemPct, share)
+                        t.NoteKey = "tranche.threshold"
+                        t.NoteArgs = []string{strconv.Itoa(t.RedeemPct), strconv.Itoa(share)}
                 case t.RedeemPct == 0 && (now >= c.CreatedAt+86_400 || termDue):
                         // финальный транш «по завершению срока», если порог не задан
                         t.Status = TranchePayable
                         t.Amount = amounts[i]
                         t.Note = "по сроку договора"
+                        t.NoteKey = "tranche.term"
                 case termDue:
                         t.Status = TranchePayable
                         t.Amount = amounts[i]
                         t.Note = "наступил срок договора — плановая выплата"
+                        t.NoteKey = "tranche.due"
                 }
         }
 }
@@ -261,7 +266,11 @@ func (e *Engine) PayTranche(id string, n int) (Entry, error) {
         }
         entry, err := e.led.Post(c.AccountMfr(), c.AccountDist(), t.Amount, c.Currency,
                 EntryTranchePayout, fmt.Sprintf("%s/tranche-%d", c.ID, n),
-                fmt.Sprintf("транш %d/%d: %s", n+1, len(c.Tranches), t.Note))
+                Note{
+                        Text: fmt.Sprintf("транш %d/%d: %s", n+1, len(c.Tranches), t.Note),
+                        Key:  "note.tranche",
+                        Args: []string{strconv.Itoa(n + 1), strconv.Itoa(len(c.Tranches)), t.Note},
+                })
         if err != nil {
                 return Entry{}, err
         }
@@ -307,7 +316,11 @@ func (e *Engine) reconcileBonus(c *Contract, st *BatchState) {
                 if allowed[r.Country] {
                         _, err := e.led.Post(c.AccountPool(), c.AccountAccrued(), perUnit, c.Currency,
                                 EntryBonusAccrual, fmt.Sprintf("%s/%s", c.ID, r.UnitID),
-                                fmt.Sprintf("погашение в разрешённой зоне (%s), custody: %s", r.Country, r.Holder))
+                                Note{
+                                        Text: fmt.Sprintf("погашение в разрешённой зоне (%s), custody: %s", r.Country, r.Holder),
+                                        Key:  "note.bonusAccrual",
+                                        Args: []string{r.Country, r.Holder},
+                                })
                         if err != nil {
                                 e.Logf("бонусы %s: начисление: %v", c.ID, err)
                                 continue
@@ -336,7 +349,11 @@ func (e *Engine) PayoutBonus(id string) (Entry, error) {
                 return Entry{}, fmt.Errorf("нет начислений к выплате по %s", id)
         }
         entry, err := e.led.Post(AccSettlement, c.AccountAccrued(), c.AccruedMoney, c.Currency,
-                EntryBonusPayout, c.ID, fmt.Sprintf("выплата ретро-бонуса сети %s по подтверждённым погашениям", c.ChainID))
+                EntryBonusPayout, c.ID, Note{
+                        Text: fmt.Sprintf("выплата ретро-бонуса сети %s по подтверждённым погашениям", c.ChainID),
+                        Key:  "note.bonusPayout",
+                        Args: []string{c.ChainID},
+                })
         if err != nil {
                 return Entry{}, err
         }

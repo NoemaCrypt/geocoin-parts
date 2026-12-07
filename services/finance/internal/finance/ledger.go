@@ -51,8 +51,18 @@ type Entry struct {
 	Credit   string `json:"credit"`
 	Amount   Money  `json:"amount"`
 	Currency string `json:"currency"`
-	Ref      string `json:"ref"`            // contract_id / unit_id / tranche
-	Note     string `json:"note,omitempty"` // человекочитаемая причина
+	Ref      string   `json:"ref"`            // contract_id / unit_id / tranche
+	Note     string   `json:"note,omitempty"` // человекочитаемая причина (аудит, экспорт)
+	NoteKey  string   `json:"note_key,omitempty"`
+	NoteArgs []string `json:"note_args,omitempty"`
+}
+
+// Note — причина проводки: канонический текст для аудита и экспорта плюс
+// ключ перевода с аргументами для мультиязычной панели.
+type Note struct {
+	Text string
+	Key  string
+	Args []string
 }
 
 // Checkpoint — зафиксированное состояние журнала контура. В проде это
@@ -90,7 +100,7 @@ func NewLedger(path string) *Ledger {
 }
 
 // Post — проводка: debit увеличивается, credit уменьшается на amount.
-func (l *Ledger) Post(debit, credit string, amount Money, currency, kind, ref, note string) (Entry, error) {
+func (l *Ledger) Post(debit, credit string, amount Money, currency, kind, ref string, note Note) (Entry, error) {
 	if amount <= 0 {
 		return Entry{}, errors.New("проводка: сумма должна быть положительной")
 	}
@@ -102,7 +112,8 @@ func (l *Ledger) Post(debit, credit string, amount Money, currency, kind, ref, n
 	e := Entry{
 		Seq: int64(len(l.entries) + 1), TS: time.Now().Unix(),
 		Kind: kind, Debit: debit, Credit: credit,
-		Amount: amount, Currency: currency, Ref: ref, Note: note,
+		Amount: amount, Currency: currency, Ref: ref,
+		Note: note.Text, NoteKey: note.Key, NoteArgs: note.Args,
 	}
 	l.entries = append(l.entries, e)
 	l.balances[debit+"|"+currency] += amount
