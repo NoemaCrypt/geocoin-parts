@@ -185,6 +185,8 @@
 
   /* ── Stats ──────────────────────────────────────────────── */
   .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-bottom: 16px; }
+  .stats[hidden] { display: none; }
+  .verdict--celebrate p { margin: 8px 0 0; font-size: 13px; line-height: 1.5; opacity: 0.9; }
   .stat { border: 1px solid var(--gold-soft); background: var(--gold-faint); padding: 12px 8px; text-align: center; }
   .stat .n { color: var(--text-strong); font-family: var(--font-mono); font-size: 22px; font-weight: 700; line-height: 1.2; }
   .stat .t { color: var(--muted-soft); font-size: 11px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; }
@@ -406,8 +408,9 @@ const I18N = {
     redeemTitle: "Активация (погашение кода)", redeemHint: "код под скретчем",
     codePh: "XXXXXX-XXXXXX-XXXXXX-XXXXXX", btnRedeem: "Погасить (активировать)",
     redeemNote: "Не вскрывайте упаковку до покупки. Погашение необратимо и фиксируется в блокчейне: после активации код повторно использовать нельзя — клоны этикетки мгновенно выявляются.",
-    redeemCongrats: "Поздравляем с покупкой! Товар оригинальный и верифицирован в блокчейне GeoCoin. Код активирован — жизненный цикл товара закрыт.",
-    redeemRepeat: "Код уже был активирован ранее. Повторная активация невозможна — если вы только что приобрели товар с этим кодом, перед вами, вероятно, клон этикетки.",
+    redeemCongrats: "Поздравляем, товар оригинальный. Код активирован и закреплён за вами — подтверждение сохранено в блокчейне GeoCoin.",
+    redeemCongratsWhat: "Претензии по качеству по этой упаковке рассматриваются в ускоренном порядке, без чека, и упаковка участвует в программе компенсации производителя. Гарантия по закону сохраняется в любом случае.",
+    redeemRepeat: "Этот код уже активировали раньше. Повторная активация невозможна — если упаковка у вас в руках, вероятно, перед вами копия: верните её в аптеку и сообщите нам.",
     redeemBadCode: "Неверный секретный код. Проверьте код под скретч-слоем: символы 0/O и 1/I/l легко перепутать.",
     redeemUnknown: "Единица не найдена в реестре: подделка или другая сеть.",
     custodyTitle: "Путь товара",
@@ -418,7 +421,7 @@ const I18N = {
     themeLight: "Светлая тема",
     alertUnit: "Введите unit_id из secrets.tsv",
     vNotFound: "Единица не найдена в реестре. Подделка или другая сеть.",
-    vRedeemed: (d) => "ВНИМАНИЕ: код уже был погашен " + d + "! Высокий риск подделки (клонированная этикетка).",
+    vRedeemed: (d) => "ВНИМАНИЕ: код уже погашен " + d + ". Если упаковка у вас в руках, вероятно, это копия — верните её в аптеку и сообщите нам.",
     vCritical: "КРИТИЧЕСКАЯ АНОМАЛИЯ: товар вне региона официального дистрибьютора и есть признаки клонирования. Рекомендовано расследование и freeze партии.",
     vGeo: "ГЕО-АНОМАЛИЯ: физический товар не мог перемещаться так быстро. Вероятно, этикетка клонирована.",
     vScanCount: (n) => "Подозрительная активность: этот код проверяли " + n + " раз за сутки. Оригинал, не активирован — но проверьте упаковку.",
@@ -441,8 +444,9 @@ const I18N = {
     redeemTitle: "Activation (redeem code)", redeemHint: "code under scratch",
     codePh: "XXXXXX-XXXXXX-XXXXXX-XXXXXX", btnRedeem: "Redeem (activate)",
     redeemNote: "Do not open the packaging before purchase. Redemption is irreversible and recorded on-chain: after activation the code cannot be reused — label clones are detected instantly.",
-    redeemCongrats: "Congratulations on your purchase! The product is original and verified on the GeoCoin blockchain. The code is now activated — the product lifecycle is closed.",
-    redeemRepeat: "This code was already activated earlier. Activation cannot be repeated — if you have just bought this item, the label is likely a clone.",
+    redeemCongrats: "Congratulations, the product is genuine. The code is activated and bound to you — the confirmation is stored on the GeoCoin blockchain.",
+    redeemCongratsWhat: "Quality claims for this pack are handled in a fast track without a receipt, and the pack takes part in the manufacturer's compensation programme. Your statutory warranty applies in any case.",
+    redeemRepeat: "This code was activated earlier. Activation cannot be repeated — if the pack is in your hands, it is likely a copy: return it to the pharmacy and let us know.",
     redeemBadCode: "Invalid secret code. Check the code under the scratch layer: 0/O and 1/I/l are easy to confuse.",
     redeemUnknown: "Unit not found in the registry: counterfeit or another network.",
     custodyTitle: "Product journey",
@@ -453,7 +457,7 @@ const I18N = {
     themeLight: "Light theme",
     alertUnit: "Enter a unit_id from secrets.tsv",
     vNotFound: "Unit not found in the registry. Counterfeit or another network.",
-    vRedeemed: (d) => "WARNING: this code was already redeemed " + d + "! High risk of counterfeit (cloned label).",
+    vRedeemed: (d) => "WARNING: this code was already redeemed " + d + ". If the pack is in your hands it is likely a copy — return it to the pharmacy and let us know.",
     vCritical: "CRITICAL ANOMALY: the product is outside the official distributor's region and shows signs of cloning. Investigation and a batch freeze are recommended.",
     vGeo: "GEO ANOMALY: a physical product could not move this fast. The label is likely cloned.",
     vScanCount: (n) => "Suspicious activity: this code was checked " + n + " times in 24 hours. Genuine and not yet activated — but inspect the packaging.",
@@ -476,8 +480,9 @@ const I18N = {
     redeemTitle: "Aktivierung (Code einlösen)", redeemHint: "Code unter Rubbelschicht",
     codePh: "XXXXXX-XXXXXX-XXXXXX-XXXXXX", btnRedeem: "Einlösen (aktivieren)",
     redeemNote: "Verpackung nicht vor dem Kauf öffnen. Die Einlösung ist unwiderruflich und wird in der Blockchain fixiert: nach der Aktivierung kann der Code nicht wiederverwendet werden — Label-Klone werden sofort erkannt.",
-    redeemCongrats: "Glückwunsch zum Kauf! Das Produkt ist original und in der GeoCoin-Blockchain verifiziert. Der Code ist jetzt aktiviert — der Lebenszyklus ist abgeschlossen.",
-    redeemRepeat: "Dieser Code wurde bereits aktiviert. Eine erneute Aktivierung ist nicht möglich — wenn Sie den Artikel gerade gekauft haben, ist das Etikett wahrscheinlich ein Klon.",
+    redeemCongrats: "Glückwunsch, das Produkt ist echt. Der Code ist aktiviert und an Sie gebunden — die Bestätigung liegt in der GeoCoin-Blockchain.",
+    redeemCongratsWhat: "Qualitätsansprüche für diese Packung werden ohne Kassenbon im Schnellverfahren geprüft, und die Packung nimmt am Ausgleichsprogramm des Herstellers teil. Die gesetzliche Gewährleistung gilt in jedem Fall.",
+    redeemRepeat: "Dieser Code wurde bereits aktiviert. Eine erneute Aktivierung ist nicht möglich — liegt die Packung bei Ihnen, ist sie wahrscheinlich eine Kopie: geben Sie sie in der Apotheke zurück und melden Sie uns den Fall.",
     redeemBadCode: "Falscher Geheimcode. Prüfen Sie den Code unter der Rubbelschicht: 0/O und 1/I/l lassen sich leicht verwechseln.",
     redeemUnknown: "Einheit nicht im Register gefunden: Fälschung oder anderes Netzwerk.",
     custodyTitle: "Produktweg",
@@ -488,7 +493,7 @@ const I18N = {
     themeLight: "Helles Design",
     alertUnit: "Geben Sie eine unit_id aus secrets.tsv ein",
     vNotFound: "Einheit im Register nicht gefunden. Fälschung oder anderes Netzwerk.",
-    vRedeemed: (d) => "ACHTUNG: Dieser Code wurde bereits " + d + " eingelöst! Hohes Fälschungsrisiko (kloniertes Etikett).",
+    vRedeemed: (d) => "ACHTUNG: der Code wurde bereits am " + d + " eingelöst. Liegt die Packung bei Ihnen, ist sie wahrscheinlich eine Kopie — zurück in die Apotheke und uns melden.",
     vCritical: "KRITISCHE ANOMALIE: Das Produkt ist außerhalb der Region des offiziellen Distributors und zeigt Klonierungsmerkmale. Untersuchung und Chargensperre empfohlen.",
     vGeo: "GEO-ANOMALIE: Ein physisches Produkt konnte sich so schnell nicht bewegen. Das Etikett ist wahrscheinlich geklont.",
     vScanCount: (n) => "Verdächtige Aktivität: Dieser Code wurde " + n + " Mal in 24 Stunden geprüft. Original, nicht aktiviert — prüfen Sie dennoch die Verpackung.",
@@ -511,8 +516,9 @@ const I18N = {
     redeemTitle: "Activación (canjear código)", redeemHint: "código bajo capa rasparable",
     codePh: "XXXXXX-XXXXXX-XXXXXX-XXXXXX", btnRedeem: "Canjear (activar)",
     redeemNote: "No abra el embalaje antes de comprar. El canje es irreversible y se registra en la blockchain: tras la activación el código no puede reutilizarse — los clones de etiqueta se detectan al instante.",
-    redeemCongrats: "¡Enhorabuena por su compra! El producto es original y está verificado en la blockchain de GeoCoin. El código ya está activado — el ciclo de vida del producto está cerrado.",
-    redeemRepeat: "Este código ya fue activado anteriormente. No se puede activar de nuevo — si acaba de comprar este artículo, la etiqueta probablemente es un clon.",
+    redeemCongrats: "Enhorabuena, el producto es original. El código está activado y vinculado a usted: la confirmación queda registrada en la blockchain de GeoCoin.",
+    redeemCongratsWhat: "Las reclamaciones de calidad de este envase se tramitan por vía rápida y sin ticket, y el envase participa en el programa de compensación del fabricante. La garantía legal se mantiene en cualquier caso.",
+    redeemRepeat: "Este código ya se activó anteriormente. No se puede activar de nuevo: si tiene el envase en la mano, probablemente sea una copia. Devuélvalo a la farmacia y avísenos.",
     redeemBadCode: "Código secreto incorrecto. Revise el código bajo la capa de raspar: 0/O y 1/I/l se confunden fácilmente.",
     redeemUnknown: "Unidad no encontrada en el registro: falsificación u otra red.",
     custodyTitle: "Ruta del producto",
@@ -523,7 +529,7 @@ const I18N = {
     themeLight: "Tema claro",
     alertUnit: "Introduzca un unit_id de secrets.tsv",
     vNotFound: "Unidad no encontrada en el registro. Falsificación u otra red.",
-    vRedeemed: (d) => "ATENCIÓN: este código ya fue canjeado " + d + "! Alto riesgo de falsificación (etiqueta clonada).",
+    vRedeemed: (d) => "ATENCIÓN: este código ya se canjeó el " + d + ". Si tiene el envase en la mano, probablemente sea una copia: devuélvalo a la farmacia y avísenos.",
     vCritical: "ANOMALÍA CRÍTICA: el producto está fuera de la región del distribuidor oficial y muestra signos de clonación. Se recomienda investigación y congelar el lote.",
     vGeo: "ANOMALÍA GEO: un producto físico no pudo desplazarse tan rápido. Probablemente la etiqueta está clonada.",
     vScanCount: (n) => "Actividad sospechosa: este código se verificó " + n + " veces en 24 horas. Original, no activado — revise el embalaje.",
@@ -546,8 +552,9 @@ const I18N = {
     redeemTitle: "激活（兑换代码）", redeemHint: "刮刮层下的代码",
     codePh: "XXXXXX-XXXXXX-XXXXXX-XXXXXX", btnRedeem: "兑换（激活）",
     redeemNote: "购买前请勿拆开包装。兑换不可逆并记录在区块链上：激活后代码不可重复使用——克隆标签会被立即识别。",
-    redeemCongrats: "恭喜您完成购买！商品为原装正品，并已在 GeoCoin 区块链上完成验证。代码已激活——商品生命周期已结束。",
-    redeemRepeat: "该代码此前已被激活。无法重复激活——如果您刚刚购买该商品，标签很可能是克隆品。",
+    redeemCongrats: "恭喜，商品为原装正品。代码已激活并与您绑定——确认记录已写入 GeoCoin 区块链。",
+    redeemCongratsWhat: "该包装的质量申诉可免小票快速处理，并参与厂商的补偿计划。法定保修在任何情况下均有效。",
+    redeemRepeat: "该代码此前已被激活，无法重复激活。若商品在您手中，很可能为仿制品：请退回药店并告知我们。",
     redeemBadCode: "秘密代码错误。请检查刮刮层下的代码：0/O 和 1/I/l 容易混淆。",
     redeemUnknown: "注册表中未找到该单元：伪造或属于其他网络。",
     custodyTitle: "商品流转",
@@ -558,7 +565,7 @@ const I18N = {
     themeLight: "浅色主题",
     alertUnit: "请输入 secrets.tsv 中的 unit_id",
     vNotFound: "登记系统中未找到该单元。疑似伪造或其他网络。",
-    vRedeemed: (d) => "警告：该代码已于 " + d + " 兑换！高伪风险（克隆标签）。",
+    vRedeemed: (d) => "警告：该代码已于 " + d + " 核销。若商品在您手中，很可能为仿制品：请退回药店并告知我们。",
     vCritical: "严重异常：商品位于官方分销商区域之外，并存在克隆迹象。建议调查并冻结批次。",
     vGeo: "地理异常：实体商品不可能移动如此之快。标签很可能已被克隆。",
     vScanCount: (n) => "可疑活动：该代码在 24 小时内被查验 " + n + " 次。正品，尚未激活——但仍请检查包装。",
@@ -585,6 +592,12 @@ document.querySelector('[data-theme-toggle]').addEventListener('click', () => {
 
 let cur = 'ru';
 let lastState = null;
+// дата события — в формате выбранного языка, а не системного
+function fmtStamp(ts) {
+  if (!ts) return '';
+  const loc = (LOCALES[cur] && LOCALES[cur].htmlLang) || 'ru';
+  return new Date(ts * 1000).toLocaleString(loc);
+}
 function t(k) { return I18N[cur][k]; }
 
 function applyLocale(lang) {
@@ -606,9 +619,9 @@ function applyLocale(lang) {
   menu.querySelectorAll('[data-locale]').forEach(b => b.addEventListener('click', () => {
     closeLanguage();
     applyLocale(b.dataset.locale);
-    if (lastState) render(lastState.st, lastState.extraMsg, lastState.ok);
+    if (lastState) render(lastState.st, lastState.extraMsg, lastState.ok, lastState.celebrate);
   }));
-  if (lastState) render(lastState.st, lastState.extraMsg, lastState.ok);
+  if (lastState) render(lastState.st, lastState.extraMsg, lastState.ok, lastState.celebrate);
 }
 
 const sw = document.querySelector('[data-language-switcher]');
@@ -705,7 +718,7 @@ const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':
 
 function render(st, extraMsg, ok, celebrate) {
   last = st;
-  lastState = {st, extraMsg, ok};
+  lastState = {st, extraMsg, ok, celebrate};
   if (!st) return;
   document.getElementById('scans').textContent = st.scans_total;
   document.getElementById('scans24').textContent = st.scans_24h;
@@ -713,7 +726,11 @@ function render(st, extraMsg, ok, celebrate) {
   const el = document.getElementById('status');
   el.style.display = 'block';
   const flagsBox = document.getElementById('flags');
-  flagsBox.innerHTML = (st.flags || []).map(f => '<span>' + f + '</span>').join('');
+  // при успешной активации покупателю не показываем риск-шкалу и машинные флаги:
+  // собственный свежий код даёт 100/100 и ALREADY_REDEEMED, это пугает без причины
+  const statsBox = document.querySelector('.stats');
+  if (statsBox) statsBox.hidden = !!celebrate;
+  flagsBox.innerHTML = celebrate ? '' : (st.flags || []).map(f => '<span>' + f + '</span>').join('');
   const meta = document.getElementById('meta');
   document.getElementById('redeemCard').style.display = st.status === 'issued' && st.found ? 'block' : 'none';
 
@@ -731,7 +748,7 @@ function render(st, extraMsg, ok, celebrate) {
         return prev ? placeName(prev, null) : id;
       };
       path += '<ol>' + st.custody.path.map(p =>
-        '<li>' + esc(holderName(p.from)) + ' → ' + esc(placeName(p, z)) + ' (' + esc(p.country || '?') + ', ' + new Date(p.ts * 1000).toLocaleString(document.documentElement.lang) + ')</li>'
+        '<li>' + esc(holderName(p.from)) + ' → ' + esc(placeName(p, z)) + ' (' + esc(p.country || '?') + ', ' + fmtStamp(p.ts) + ')</li>'
       ).join('') + '</ol>';
     }
     document.getElementById('custodyPath').innerHTML = path;
@@ -742,10 +759,10 @@ function render(st, extraMsg, ok, celebrate) {
   if (st.status === 'redeemed') {
     if (celebrate) {
       el.className = 'verdict verdict--celebrate';
-      el.innerHTML = '<b>' + t('redeemCongrats') + '</b>';
+      el.innerHTML = '<b>' + t('redeemCongrats') + '</b><p>' + t('redeemCongratsWhat') + '</p>';
     } else {
       el.className = 'verdict verdict--bad';
-      const d = st.redeemed_at ? new Date(st.redeemed_at * 1000).toLocaleString() : '';
+      const d = fmtStamp(st.redeemed_at);
       el.innerHTML = '<b>' + t('vRedeemed')(d) + '</b>';
     }
   } else if (!st.found) {
