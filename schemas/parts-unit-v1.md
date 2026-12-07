@@ -13,7 +13,6 @@
 | `batch_id` | bytes (32) | Партия минта; минт батча идёт через `batch_root` (корень Меркла по unit_id\|\|claim_hash), цель пилота — 1M единиц (~100 батчей по 10k) |
 | `status` | enum | `draft, issued, in_transit, in_stock, redeemed, flagged, frozen, void` |
 | `custodian` | bytes (32) | GEO-адрес текущего звена custody |
-| `vin_hash` | bytes (32), optional | `SHA-256(VIN \|\| unit_salt)` или HMAC с ключом в HSM заводского backend; `unit_salt` — случайные 16 байт, хранятся **только off-chain** (claim_code не годится: он публикуется в witness при погашении) |
 | `issued_at` | uint64 | Unix-время минта |
 | `redeemed_at` | uint64, optional | Время погашения |
 

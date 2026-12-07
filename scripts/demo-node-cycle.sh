@@ -88,7 +88,7 @@ echo "  risk_score: $(cat /tmp/yellow.json | JQ '["risk_score"]'), flags: $(cat 
 echo
 echo "== Шаг 3: погашение мастером =="
 curl -s "$API/api/redeem" -H 'Content-Type: application/json' \
-  -d "{\"unit_id\":\"$UNIT\",\"claim_code\":\"$CODE\",\"vin\":\"WP0ZZZ99ZTS392125\"}" | JQ '["message"]'
+  -d "{\"unit_id\":\"$UNIT\",\"claim_code\":\"$CODE\"}" | JQ '["message"]'
 sleep 3
 grep -E "чекпоинт L1|anchor deferred" "$ROOT/provisioning-out/backend.log" | tail -2
 

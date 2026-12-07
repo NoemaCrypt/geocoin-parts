@@ -41,15 +41,14 @@ type Batch struct {
 	RecipientAddress string
 	Units map[[32]byte][32]byte // unit_id -> claim_hash
 	Leaves [][32]byte           // листья в порядке units.csv (детерминизм дерева)
-	Spent map[[32]byte]bool
-	VIN   map[[32]byte][32]byte // unit_id -> vin_hash (при погашении)
+	Spent   map[[32]byte]bool
 	SpentAt map[[32]byte]int64
 }
 
 type Chain struct {
 	Batches   map[string]*Batch
 	trees     map[string]*merkle.Tree // mock: in-memory пруфы для тестовых батчей
-	statePath string                  // JSON-файл состояний погашения (Spent/SpentAt/VIN)
+	statePath string                  // JSON-файл состояний погашения (Spent/SpentAt)
 }
 
 func New() *Chain {
@@ -99,7 +98,6 @@ func LoadBatch(dir string) (*Batch, error) {
 		RecipientAddress: meta.RecipientAddress,
 		Units: make(map[[32]byte][32]byte, meta.Units),
 		Spent: make(map[[32]byte]bool),
-		VIN:   make(map[[32]byte][32]byte),
 		SpentAt: make(map[[32]byte]int64),
 	}
 	r := csv.NewReader(bufio.NewReaderSize(f, 1<<20))
@@ -168,7 +166,7 @@ func (c *Chain) Proof(unitID [32]byte) ([][32]byte, string, bool) {
 }
 
 // Redeem погашает единицу: проверка кода + Merkle-пруф + статус.
-func (c *Chain) Redeem(unitID [32]byte, claimCode string, vinHash [32]byte, ts int64) error {
+func (c *Chain) Redeem(unitID [32]byte, claimCode string, ts int64) error {
 	ch, batchID, ok := c.ClaimHash(unitID)
 	if !ok {
 		return ErrUnitNotFound
@@ -187,7 +185,6 @@ func (c *Chain) Redeem(unitID [32]byte, claimCode string, vinHash [32]byte, ts i
 	}
 	b.Spent[unitID] = true
 	b.SpentAt[unitID] = ts
-	b.VIN[unitID] = vinHash
 	c.persistSpentLocked()
 	return nil
 }
@@ -207,8 +204,7 @@ func (c *Chain) LoadSpentState() {
 	}
 	var snap struct {
 		Batches map[string]map[string]struct {
-			SpentAt int64  `json:"spent_at"`
-			VIN     string `json:"vin"`
+			SpentAt int64 `json:"spent_at"`
 		} `json:"batches"`
 	}
 	if json.Unmarshal(raw, &snap) != nil {
@@ -231,12 +227,6 @@ func (c *Chain) LoadSpentState() {
 			}
 			b.Spent[id] = true
 			b.SpentAt[id] = rec.SpentAt
-			if rec.VIN != "" {
-				if vb, err := hex.DecodeString(rec.VIN); err == nil && len(vb) == 32 {
-					copy(id[:], vb)
-					b.VIN[id] = id
-				}
-			}
 		}
 	}
 }
@@ -248,29 +238,22 @@ func (c *Chain) persistSpentLocked() {
 	}
 	snap := struct {
 		Batches map[string]map[string]struct {
-			SpentAt int64  `json:"spent_at"`
-			VIN     string `json:"vin"`
+			SpentAt int64 `json:"spent_at"`
 		} `json:"batches"`
 	}{Batches: map[string]map[string]struct {
-		SpentAt int64  `json:"spent_at"`
-		VIN     string `json:"vin"`
+		SpentAt int64 `json:"spent_at"`
 	}{}}
 	for batchID, b := range c.Batches {
 		m := map[string]struct {
-			SpentAt int64  `json:"spent_at"`
-			VIN     string `json:"vin"`
+			SpentAt int64 `json:"spent_at"`
 		}{}
 		for uid, spent := range b.Spent {
 			if !spent {
 				continue
 			}
 			rec := struct {
-				SpentAt int64  `json:"spent_at"`
-				VIN     string `json:"vin"`
+				SpentAt int64 `json:"spent_at"`
 			}{SpentAt: b.SpentAt[uid]}
-			if v, ok := b.VIN[uid]; ok {
-				rec.VIN = hex.EncodeToString(v[:])
-			}
 			m[hex.EncodeToString(uid[:])] = rec
 		}
 		if len(m) > 0 {

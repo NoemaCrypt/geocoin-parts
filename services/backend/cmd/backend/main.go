@@ -32,6 +32,7 @@ func main() {
 	// отвергнут чекпоинт v3, и якорение встанет.
 	anchorMetadata := flag.Bool("anchor-metadata", false, "чекпоинты версии 3 с метаданными реестра (service discovery)")
 	demoScan := flag.Bool("demo-scan", false, "включить кнопку «Демо-скан» в web-checker (только для демо/стендов)")
+	brand := flag.String("brand", "", "бренд-профиль web-checker (например cantabria); пусто — стандартный GeoCoin Parts")
 	rpcURL := flag.String("rpc-url", "http://127.0.0.1:23033/", "RPC ноды GeoCoin")
 	rpcUser := flag.String("rpc-user", "admin", "RPC пользователь (admin)")
 	rpcPassFile := flag.String("rpc-pass-file", "data/rpc-admin-pass", "файл с RPC паролем")
@@ -72,11 +73,15 @@ func main() {
 		log.Printf("якорен батч %s (%s): %d единиц, root %s", b.ID, b.Label, len(b.Units), c.BatchRootHex(b.ID))
 	}
 
-	// Персистентность погашений: состояния Spent/SpentAt/VIN переживают перезапуск.
+	// Персистентность погашений: состояния Spent/SpentAt переживают перезапуск.
 	c.SetStatePath(filepath.Join(*batchesDir, "spent-state.json"))
 	c.LoadSpentState()
 
-	srv := &api.Server{Chain: c, ScanLog: *logPath, DemoScan: *demoScan, Custody: chain.NewCustodyRegistry(filepath.Join(*batchesDir, "custody-state.json"))}
+	if *brand != "" && !api.HasBrand(*brand) {
+		log.Fatalf("бренд %q не найден: вшитые профили лежат в internal/api/web/brands", *brand)
+	}
+
+	srv := &api.Server{Chain: c, ScanLog: *logPath, DemoScan: *demoScan, Brand: *brand, Custody: chain.NewCustodyRegistry(filepath.Join(*batchesDir, "custody-state.json"))}
 	// «Печати» партий: batch_id → чекпоинт L1 (переживает рестарт).
 	srv.SetSealPath(filepath.Join(*batchesDir, "seal-state.json"))
 	srv.LoadSeals()

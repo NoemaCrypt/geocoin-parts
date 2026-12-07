@@ -30,9 +30,15 @@ func (w boombulerQR) At(x, y int) bool {
 
 var _ color.Color = color.Black
 
-// encodeQRInternal — QR с коррекцией M, автоматическая версия.
-func encodeQRInternal(data string) (qrCode, error) {
-	code, err := qr.Encode(data, qr.M, qr.Auto)
+// encodeQRInternal — QR, автоматическая версия. level H (30% коррекции) нужен
+// кодам с эмблемой в центре: вырез съедает ~18% площади; без эмблемы хватает
+// M — модули крупнее, печать надёжнее.
+func encodeQRInternal(data string, withLogo bool) (qrCode, error) {
+	level := qr.M
+	if withLogo {
+		level = qr.H
+	}
+	code, err := qr.Encode(data, level, qr.Auto)
 	if err != nil {
 		return nil, err
 	}

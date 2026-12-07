@@ -3,7 +3,7 @@
 //   - GET  /api/unit/{id}        — статус, счётчик, risk (то видит покупатель)
 //   - POST /api/scan             — фиксация скана {unit_id, lat, lon, ts?, source?}
 //   - GET  /api/unit/{id}/proof  — Merkle-прут против batch_root
-//   - POST /api/redeem           — погашение {unit_id, claim_code, vin?}
+//   - POST /api/redeem           — погашение {unit_id, claim_code}
 //   - GET  /                     — web-checker (PWA-каркас)
 package api
 
@@ -34,7 +34,36 @@ var webCheckerFS embed.FS
 //go:embed web/assets
 var webAssetsFS embed.FS
 
+//go:embed web/brands
+var webBrandsFS embed.FS
+
 var webChecker, _ = webCheckerFS.ReadFile("web/index.html")
+
+// HasBrand сообщает, есть ли вшитый бренд-профиль чекера (web/brands/<name>).
+func HasBrand(name string) bool {
+	if name == "" {
+		return false
+	}
+	st, err := webBrandsFS.ReadDir("web/brands/" + name)
+	return err == nil && len(st) > 0
+}
+
+// injectBrand добавляет CSS/JS бренд-профиля в HTML чекера.
+func injectBrand(html []byte, name string) []byte {
+	if !HasBrand(name) {
+		return html
+	}
+	head := []byte("<link rel=\"stylesheet\" href=\"/brand/brand.css\">\n<script src=\"/brand/brand.js\" defer></script>\n")
+	i := bytes.Index(html, []byte("</head>"))
+	if i < 0 {
+		return html
+	}
+	out := make([]byte, 0, len(html)+len(head))
+	out = append(out, html[:i]...)
+	out = append(out, head...)
+	out = append(out, html[i:]...)
+	return out
+}
 
 var (
 	demoScanHTML = []byte("<!-- demo-scan disabled: run backend with -demo-scan -->")
@@ -70,6 +99,7 @@ type Server struct {
 	ScanLog  string                 // путь к JSONL-логу сканов
 	DemoScan bool                   // показывать кнопку «Демо-скан» и принимать demo-сканы (-demo-scan)
 	Custody  *chain.CustodyRegistry // custody «Завод → Дилер» (Фаза 1)
+	Brand    string                 // бренд-профиль чекера (-brand): web/brands/<name>
 
 	// Якорение в L1 (опционально, -anchor): состояние/чекпоинты учётного сайдчейна
 	Anchor          *node.Anchorer
@@ -146,9 +176,8 @@ type custodyRec struct {
 
 // receipt — погашение для следующего чекпоинта.
 type receipt struct {
-	UnitID  string
-	VINHash string
-	TS      int64
+	UnitID string
+	TS     int64
 }
 
 // receiptsRoot — корень состояния для якорения:
@@ -162,9 +191,8 @@ func (s *Server) receiptsRoot() string {
 	}
 	var last [32]byte
 	for _, r := range s.Pending {
-		b, _ := hex.DecodeString(r.VINHash)
 		u, _ := hex.DecodeString(r.UnitID)
-		sum := sha256.Sum256(append(append(append([]byte("geocoin:parts:redeem:v1"), u...), b...), []byte(fmt.Sprint(r.TS))...))
+		sum := sha256.Sum256(append(append([]byte("geocoin:parts:redeem:v1"), u...), []byte(fmt.Sprint(r.TS))...))
 		last = sum
 	}
 	h.Write([]byte(fmt.Sprint(len(s.Pending))))
@@ -304,8 +332,16 @@ func (s *Server) handleCustodyTransfer(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		copy(uid[:], b)
-		s.Custody.TransferUnit(uid, zone, ts)
+		var bid [32]byte
+		for _, batch := range s.Chain.Batches {
+			if _, ok := batch.Units[uid]; ok {
+				copy(bid[:], mustHex(batch.ID))
+				break
+			}
+		}
+		s.Custody.TransferUnit(uid, bid, zone, ts)
 		target = "unit:" + req.UnitID
+		s.CustodyPending = append(s.CustodyPending, custodyRec{Target: target, To: zone.DealerID, Country: zone.Country, TS: ts})
 	default:
 		var bid [32]byte
 		var found bool
@@ -550,7 +586,6 @@ func (s *Server) handleRedeem(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		UnitID    string `json:"unit_id"`
 		ClaimCode string `json:"claim_code"`
-		VIN       string `json:"vin,omitempty"` // VIN или его хеш; хранится только хеш с off-chain солью
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		http.Error(w, err.Error(), 400)
@@ -568,14 +603,8 @@ func (s *Server) handleRedeem(w http.ResponseWriter, r *http.Request) {
 	// claim_code: каноническая форма — Base58 без дефисов (регистр сохраняется!)
 	code := strings.NewReplacer("-", "", " ", "").Replace(req.ClaimCode)
 
-	var vinHash [32]byte
-	if req.VIN != "" {
-		// mock: соль в демо фиксированная; на проде соль off-chain у backend завода
-		vinHash = sha256.Sum256(append([]byte("geocoin:parts:vinsalt:v0:"), []byte(req.VIN)...))
-	}
-
 	now := time.Now().Unix()
-	err = s.Chain.Redeem(uid, code, vinHash, now)
+	err = s.Chain.Redeem(uid, code, now)
 	switch {
 	case errors.Is(err, chain.ErrAlreadySpent):
 		writeJSON(w, httpResp{OK: false, Error: "UNIT_ALREADY_SPENT", Message: "Код уже был погашен. Высокий риск подделки."}, 409)
@@ -593,12 +622,7 @@ func (s *Server) handleRedeem(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, httpResp{OK: true, Message: "Товар активирован первым владельцем. Жизненный цикл закрыт.", Unit: st})
 		// якорение: погашение уходит в очередь чекпоинта L1
 		if s.Anchor != nil {
-			vinHashHex := ""
-			if req.VIN != "" {
-				vh := sha256.Sum256(append([]byte("geocoin:parts:vinsalt:v0:"), []byte(req.VIN)...))
-				vinHashHex = hex.EncodeToString(vh[:])
-			}
-			s.Pending = append(s.Pending, receipt{UnitID: req.UnitID, VINHash: vinHashHex, TS: now})
+			s.Pending = append(s.Pending, receipt{UnitID: req.UnitID, TS: now})
 			if txid, err := s.FlushPending(); err != nil {
 				log.Printf("anchor deferred: %v", err) // интервал/подтверждение — уйдёт следующим тиком
 			} else {
@@ -712,11 +736,41 @@ func (s *Server) handleUnitByCode(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleWeb(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path == "/" || strings.HasPrefix(r.URL.Path, "/u/") || strings.HasPrefix(r.URL.Path, "/r/") || strings.HasPrefix(r.URL.Path, "/batch/") {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		if s.DemoScan {
-			_, _ = w.Write(webChecker)
-		} else {
-			_, _ = w.Write(stripDemoScan(webChecker))
+		page := webChecker
+		if !s.DemoScan {
+			page = stripDemoScan(page)
 		}
+		if s.Brand != "" {
+			page = injectBrand(page, s.Brand)
+		}
+		_, _ = w.Write(page)
+		return
+	}
+	if strings.HasPrefix(r.URL.Path, "/brand/") && s.Brand != "" {
+		name := strings.TrimPrefix(r.URL.Path, "/brand/")
+		if name == "" || strings.Contains(name, "..") {
+			http.NotFound(w, r)
+			return
+		}
+		raw, err := webBrandsFS.ReadFile("web/brands/" + s.Brand + "/" + name)
+		if err != nil {
+			http.NotFound(w, r)
+			return
+		}
+		switch {
+		case strings.HasSuffix(name, ".css"):
+			w.Header().Set("Content-Type", "text/css; charset=utf-8")
+		case strings.HasSuffix(name, ".js"):
+			w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+		case strings.HasSuffix(name, ".svg"):
+			w.Header().Set("Content-Type", "image/svg+xml")
+		case strings.HasSuffix(name, ".png"):
+			w.Header().Set("Content-Type", "image/png")
+		case strings.HasSuffix(name, ".woff2"):
+			w.Header().Set("Content-Type", "font/woff2")
+		}
+		w.Header().Set("Cache-Control", "public, max-age=3600")
+		_, _ = w.Write(raw)
 		return
 	}
 	if strings.HasPrefix(r.URL.Path, "/assets/") {

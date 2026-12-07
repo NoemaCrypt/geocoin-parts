@@ -44,3 +44,6 @@ tools/batch-studio/bin/
 fin-demo/
 bin-demo/
 services/finance/bin/
+
+# qr-studio binary (go build in tools/qr-studio)
+/tools/qr-studio/qr-studio

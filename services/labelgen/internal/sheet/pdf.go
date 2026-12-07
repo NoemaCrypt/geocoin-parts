@@ -4,7 +4,8 @@ import (
 	"bytes"
 	"compress/zlib"
 	"fmt"
-		"strings"
+	"math"
+	"strings"
 )
 
 // pdfWriter — минимальный генератор векторного PDF (A4, base-14 шрифты).
@@ -138,19 +139,78 @@ func (c *content) SetRGB(r, g, b float64) *content {
 	return c
 }
 
-// Text — ASCII текст; (x,y) — мм от левого НИЖНЕГО угла (базовая линия).
+// Text — текст в абсолютной позиции; (x,y) — мм от левого НИЖНЕГО угла
+// (базовая линия). Каждая строка — самостоятельный текстовый объект
+// BT … ET с Td: позиция не зависит от предыдущих вызовов и не «плывёт»
+// в разных просмотрщиках PDF (раньше Td/Tj шли вне BT/ET — невалидный
+// поток, из-за которого строки в Okular/Evince съезжали и наезжали).
 func (c *content) Text(xmm, ymm float64, s string) *content {
-	c.ensureColor()
-	if c.curFont != c.font || c.curSize != c.size {
-		// размер шрифта в Tf — ПУНКТЫ (не мм)
-		fmt.Fprintf(&c.buf, "BT /%s %.2f Tf ET\n", c.font, c.size)
-		c.curFont, c.curSize = c.font, c.size
-	}
-	escaped := strings.ReplaceAll(s, "\\", "\\\\")
+	escaped := strings.ReplaceAll(winAnsi(s), "\\", "\\\\")
 	escaped = strings.ReplaceAll(escaped, "(", "\\(")
 	escaped = strings.ReplaceAll(escaped, ")", "\\)")
-	fmt.Fprintf(&c.buf, "%.3f %.3f Td (%s) Tj\n", mm(xmm), mm(ymm), escaped)
+	fmt.Fprintf(&c.buf, "BT /%s %.2f Tf %.3f %.3f Td (%s) Tj ET\n",
+		c.font, c.size, mm(xmm), mm(ymm), escaped)
 	return c
+}
+
+// TextFit — то же, но размер шрифта уменьшается, пока строка не впишется
+// в maxMM. Нужен для кодов и подписей: у Helvetica/Courier ширина зависит
+// от символов, и «на глаз» такие строки вылезают за рамку этикетки.
+func (c *content) TextFit(xmm, ymm float64, s string, maxMM float64) *content {
+	size := c.size
+	if w := textWidthMM(c.font, s, size); w > maxMM {
+		c.size = size * maxMM / w
+	}
+	c.Text(xmm, ymm, s)
+	c.size = size
+	return c
+}
+
+// textWidthMM — ширина строки в мм (Helvetica/Courier, оценка по средней
+// ширине глифа; для Courier ширина точная — моноширинный).
+func textWidthMM(font, s string, pt float64) float64 {
+	factor := 0.56 // Helvetica
+	switch font {
+	case "F2":
+		factor = 0.60 // Helvetica-Bold
+	case "F3":
+		factor = 0.60 // Courier
+	}
+	return float64(len([]rune(s))) * pt * factor * 25.4 / 72
+}
+
+// winAnsi перекодирует UTF-8 в однобайтовую WinAnsi (Latin-1): шрифты PDF
+// объявлены с /Encoding /WinAnsiEncoding, поэтому «á, ó, ñ» печатаются как надо.
+func winAnsi(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		if r < 0x80 {
+			b.WriteByte(byte(r))
+			continue
+		}
+		if r <= 0xFF {
+			b.WriteByte(byte(r))
+			continue
+		}
+		if r == 0x2014 { // —
+			b.WriteByte(0x97)
+			continue
+		}
+		if r == 0x2013 { // –
+			b.WriteByte(0x96)
+			continue
+		}
+		if r == 0x00B7 { // ·
+			b.WriteByte(0xB7)
+			continue
+		}
+		if r == 0x2022 { // •
+			b.WriteByte(0x95)
+			continue
+		}
+		b.WriteByte('?')
+	}
+	return b.String()
 }
 
 // Rect — прямоугольник (мм от нижнего угла); fill=true — залить чёрным.
@@ -168,6 +228,44 @@ func (c *content) Rect(xmm, ymm, wmm, hmm float64, fill bool) *content {
 func (c *content) DashedRect(xmm, ymm, wmm, hmm float64) *content {
 	c.ensureColor()
 	fmt.Fprintf(&c.buf, "[2 1.4] 0 d\n%.3f %.3f %.3f %.3f re S\n[] 0 d\n", mm(xmm), mm(ymm), mm(wmm), mm(hmm))
+	return c
+}
+
+// StrokeWidth — толщина линии (мм).
+func (c *content) StrokeWidth(wmm float64) *content {
+	c.ensureColor()
+	fmt.Fprintf(&c.buf, "%.3f w\n", mm(wmm))
+	return c
+}
+
+// Arc — дуга окружности (мм; углы в градусах, по часовой стрелке от 3 часов),
+// обводится текущей толщиной линии. Нужна для эмблемы.
+func (c *content) Arc(cxmm, cymm, rmm, a0deg, a1deg float64) *content {
+	c.ensureColor()
+	cx, cy, r := mm(cxmm), mm(cymm), mm(rmm)
+	rad := func(a float64) float64 { return a * 3.14159265358979 / 180 }
+	pt := func(a float64) (float64, float64) {
+		return cx + r*math.Cos(rad(a)), cy + r*math.Sin(rad(a))
+	}
+	segs := int(math.Ceil(math.Abs(a1deg-a0deg) / 90))
+	if segs < 1 {
+		segs = 1
+	}
+	step := (a1deg - a0deg) / float64(segs)
+	x0, y0 := pt(a0deg)
+	fmt.Fprintf(&c.buf, "%.3f %.3f m\n", x0, y0)
+	for i := 0; i < segs; i++ {
+		as, ae := a0deg+step*float64(i), a0deg+step*float64(i+1)
+		k := 4.0 / 3.0 * math.Tan(rad((ae-as)/4))
+		x1, y1 := pt(as)
+		x2, y2 := pt(ae)
+		c1x := x1 - k*r*math.Sin(rad(as))
+		c1y := y1 + k*r*math.Cos(rad(as))
+		c2x := x2 + k*r*math.Sin(rad(ae))
+		c2y := y2 - k*r*math.Cos(rad(ae))
+		fmt.Fprintf(&c.buf, "%.3f %.3f %.3f %.3f %.3f %.3f c\n", c1x, c1y, c2x, c2y, x2, y2)
+	}
+	c.buf.WriteString("S\n")
 	return c
 }
 

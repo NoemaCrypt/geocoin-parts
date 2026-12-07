@@ -326,10 +326,12 @@
       <span class="hint" data-i18n="checkHint">unit_id · hex64</span>
     </div>
     <input id="unit" class="field" placeholder="unit_id (hex, 64)" data-i18n-ph="unitPh" spellcheck="false">
+    <!--DEMO-SCAN-BEGIN-->
     <div class="sample-row">
       <span data-i18n="sampleTry">Попробуйте пример товара:</span>
       <button class="sample-chip" id="sampleChip" onclick="useSample()" title="cd68c2b18d57b158e95f0a5e1d228d872d301df5196f9e80dfa9deb4db8bb87d">cd68c2b1…bb87d</button>
     </div>
+    <!--DEMO-SCAN-END-->
     <div class="actions">
       <button class="action-link action-link--primary" id="btnCheck" onclick="check()">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 13 4 4L19 7"/></svg>
@@ -567,8 +569,10 @@ const I18N = {
   },
 };
 
+<!--DEMO-SCAN-BEGIN-->
 const MINSK = {lat: 53.90, lon: 27.56};
 const ALMATY = {lat: 43.24, lon: 76.92};
+<!--DEMO-SCAN-END-->
 const themeKey = 'geocoin-theme';
 const localeKey = 'geocoin-locale';
 
@@ -626,10 +630,12 @@ async function post(path, body) {
   return {status: r.status, body: await r.json()};
 }
 
+<!--DEMO-SCAN-BEGIN-->
 async function useSample() {
   document.getElementById('unit').value = 'cd68c2b18d57b158e95f0a5e1d228d872d301df5196f9e80dfa9deb4db8bb87d';
   await check();
 }
+<!--DEMO-SCAN-END-->
 
 async function check() {
   const id = document.getElementById('unit').value.trim().toLowerCase();
@@ -718,8 +724,14 @@ function render(st, extraMsg, ok, celebrate) {
     let path = '<div class="custody__holder">' + (st.custody.holder === 'factory' ? t('holderFactory') : (z ? dealerName(z) : st.custody.holder)) + '</div>';
     if (z) path += '<div class="custody__meta">' + (z.country || '?') + ' · ' + t('region')(z.radius_km, z.lat.toFixed(1), z.lon.toFixed(1)) + '</div>';
     if (st.custody.path && st.custody.path.length) {
+      // id предыдущего владельца показываем именем зоны из истории, а не сырым id
+      const holderName = (id) => {
+        if (String(id).startsWith('factory')) return t('factory');
+        const prev = (st.custody.path || []).find(e => e.to === id);
+        return prev ? placeName(prev, null) : id;
+      };
       path += '<ol>' + st.custody.path.map(p =>
-        '<li>' + (String(p.from).startsWith('factory') ? t('factory') : p.from) + ' → ' + placeName(p, z) + ' (' + (p.country || '?') + ', ' + new Date(p.ts * 1000).toLocaleString(document.documentElement.lang) + ')</li>'
+        '<li>' + esc(holderName(p.from)) + ' → ' + esc(placeName(p, z)) + ' (' + esc(p.country || '?') + ', ' + new Date(p.ts * 1000).toLocaleString(document.documentElement.lang) + ')</li>'
       ).join('') + '</ol>';
     }
     document.getElementById('custodyPath').innerHTML = path;

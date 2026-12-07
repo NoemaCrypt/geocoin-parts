@@ -29,7 +29,13 @@ func main() {
 	outDir := flag.String("out", "provisioning-out/labels", "каталог вывода")
 	limit := flag.Int("limit", 0, "ограничить число этикеток (0 = весь батч)")
 	urlTmpl := flag.String("public-url", "https://check.geocoin.network/u/{unit}", "шаблон URL для внешнего QR; {unit} = unit_id")
+	brandName := flag.String("brand", "", "бренд этикетки: geocoin (по умолчанию) | cantabria")
 	flag.Parse()
+
+	brand, err := sheet.BrandByName(*brandName)
+	if err != nil {
+		log.Fatal(err)
+	}
 
 	raw, err := os.ReadFile(filepath.Join(*batchDir, "batch.json"))
 	if err != nil {
@@ -114,7 +120,7 @@ func main() {
 		if end > len(labels) {
 			end = len(labels)
 		}
-		inner := sheet.SVGSheet(labels[start:end], s+1)
+		inner := sheet.SVGSheet(labels[start:end], s+1, brand)
 		// вырезаем внутренности svg-элемента
 		inner = strings.TrimSuffix(strings.TrimPrefix(inner, "<svg xmlns=\"http://www.w3.org/2000/svg\""), "</svg>")
 		_ = inner
@@ -122,21 +128,22 @@ func main() {
 	svg.WriteString("</body></html>")
 
 	// проще: отдельные svg-файлы на лист + один html-просмотрщик
-	html := "<html><head><meta charset=\"utf-8\"><title>GeoCoin Parts — print preview</title>" +
+	accent := fmt.Sprintf("#%02x%02x%02x", int(brand.RGB[0]*255+.5), int(brand.RGB[1]*255+.5), int(brand.RGB[2]*255+.5))
+	html := "<html><head><meta charset=\"utf-8\"><title>" + brand.Name + " — print preview</title>" +
 		"<style>body{background:#080b10;margin:0;font-family:sans-serif}" +
-		"header{padding:18px 28px 14px;border-bottom:1px solid rgba(214,168,79,.5)}" +
-		"header h1{color:#fff5de;font-size:18px;margin:0;letter-spacing:2px}" +
+		"header{padding:18px 28px 14px;border-bottom:1px solid " + accent + "}" +
+		"header h1{color:#ffffff;font-size:18px;margin:0;letter-spacing:2px}" +
 		"header p{color:#b8c0cc;font-size:12px;margin:5px 0 0}" +
-		".sheet{background:#fff;margin:16px auto;width:210mm;display:block;box-shadow:0 0 0 1px rgba(214,168,79,.55),0 2px 14px rgba(0,0,0,.65)}" +
-		"h2{color:#d6a84f;font-size:13px;margin:18px 0 4px 28px;letter-spacing:1px;text-transform:uppercase}</style></head><body>" +
-		fmt.Sprintf("<header><h1>GEOCOIN PARTS · PRINT PREVIEW</h1><p>%d · %d A4</p></header>\n", len(labels), totalSheets)
+		".sheet{background:#fff;margin:16px auto;width:210mm;display:block;box-shadow:0 0 0 1px " + accent + ",0 2px 14px rgba(0,0,0,.65)}" +
+		"h2{color:" + accent + ";font-size:13px;margin:18px 0 4px 28px;letter-spacing:1px;text-transform:uppercase}</style></head><body>" +
+		fmt.Sprintf("<header><h1>%s · PRINT PREVIEW</h1><p>%d · %d A4</p></header>\n", brand.Name, len(labels), totalSheets)
 	for s := 0; s < totalSheets; s++ {
 		start := s * perSheet
 		end := start + perSheet
 		if end > len(labels) {
 			end = len(labels)
 		}
-		svgData := sheet.SVGSheet(labels[start:end], s+1)
+		svgData := sheet.SVGSheet(labels[start:end], s+1, brand)
 		name := fmt.Sprintf("sheet-%02d.svg", s+1)
 		if err := os.WriteFile(filepath.Join(*outDir, name), []byte(svgData), 0o600); err != nil {
 			log.Fatal(err)
@@ -156,7 +163,7 @@ func main() {
 		if end > len(labels) {
 			end = len(labels)
 		}
-		sheet.PDFSheet(pdf, labels[start:end], s+1)
+		sheet.PDFSheet(pdf, labels[start:end], s+1, brand)
 	}
 	if err := os.WriteFile(filepath.Join(*outDir, "labels.pdf"), pdf.Build(), 0o600); err != nil {
 		log.Fatal(err)

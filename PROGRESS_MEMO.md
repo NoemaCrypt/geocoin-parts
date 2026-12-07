@@ -17,7 +17,8 @@ mainnet.
 
 - Приватный репозиторий `NoemaCrypt/geocoin-parts` (SSH, аккаунт `matbar14`).
 - План MVP: `docs/PARTS_REGISTRY_MVP_RU.md`; принятые решения — раздел 7
-  (двойной формат кода, VIN только хеш с off-chain солью, backend завода,
+  (двойной формат кода, опциональные номера — только хеш с off-chain солью,
+  backend завода,
   доказательный якорь, целевой профиль пилота: OEM automotive в масштабе
   Porsche (1 000 000 единиц)).
 - Схемы: `schemas/parts-unit-v1.md` (`com.geocoin.parts.unit/v1`, custody-события,
@@ -48,7 +49,7 @@ mainnet.
       `POST /api/redeem`; web-checker вшит в бинарник (go:embed).
   - `scripts/demo-cycle.sh` — полный цикл на тестовом батче 1000 единиц:
     скан (Минск) → гео-аномалия (Алматы, 2 ч; risk 50, flag `geo_velocity`) →
-    погашение с VIN-хешем → клоны получают HTTP 409 «Код уже был погашен».
+    погашение → клоны получают HTTP 409 «Код уже был погашен».
     Цикл проверен, репозиторий запушен.
 - Найденные и закрытые дефекты: Base58 регистрочувствителен (ранний ToUpper в
   redeem ломал код); web-checker переехал в `internal/api/web` (go:embed);
@@ -154,7 +155,7 @@ mainnet.
    JSON (пор进去 к 1 000 000 единиц и пиковой нагрузке проверки).
 6. **Фаза 2–3 по плану MVP**: учётный сайдчейн с комитетом и депозитами
    (operations quorum вместо dev-маркера), полная цепочка custody в
-   консенсусе сайдчейна, VIN-соль в HSM завода.
+   консенсусе сайдчейна, соль хеша серийных номеров в HSM завода.
 
 - Web-checker многоязычный (RU/EN/DE/ES/ZH): переключатель как на сайте,
   custody-имена дилеров локализуются через zone.names (ru/en/de/es/zh),
@@ -253,8 +254,34 @@ cd services/labelgen    && go build -o ../../tools/batch-studio/bin/labelgen ./c
   плану; сейчас якорение в L1 напрямую из изолированной ноды.
 - Гео-скор — сфера; замена на GeographicLib WGS84 в фазе 1.
 - Состояние батчей в backend — в памяти (тестовые объёмы); на проде RocksDB.
-- Соль VIN в демо фиксированная — на проде off-chain у backend завода.
 - Custody Фазы 1 — в runtime backend (dev: JSON-файл); на проде — таблица
   custody в RocksDB сайдчейна + operations quorum вместо dev-маркера.
 - Геозона — евклидов радиус по ортодромии; городские структуры (EPA-регионы,
   таможенные союзы) — параметризация в фазе 3.
+
+## Пилот Cantabria Labs (2026-12-07)
+
+- **Чекер под клиента**: `-brand cantabria` (профили в
+  `services/backend/internal/api/web/brands/`): палитра логотипа `#165c7d`,
+  Cabin, светлая тема, испанский по умолчанию, локап и эмблема. Прод на
+  `check.geocoin.network` переведён на этот профиль.
+- **Чистка демо-данных**: с сервера убраны демонстрационные партии
+  (porshe, porshe2, wertu, batch1313, Coca-Cola, Matwey, 12, meta-smoke,
+  batch-0001/0002) и custody «Официальный дилер Минск» — всё в
+  `/var/lib/geocoin-parts/archive-20261207-demo/`. Чип «пример товара» и
+  демо-скан теперь вырезаются в прод-режиме (только `-demo-scan`).
+- **Партия пилота**: `HELIOCARE-360-LOTE-01`, 10 единиц, `HELIOCARE 360 FLUID
+  CREAM SPF50`, изготовитель CANTABRIA LABS SL (Cantabria), получатель
+  «Farmacia Central, Madrid».
+- **Геозоны ES**: партия переведена «Distribuidor oficial, Madrid»
+  (ES, 600 км), две единицы — «Farmacia, Barcelona» (ES, 80 км). Путь товара
+  три звена; unit-override наследует историю партии (раньше терялось звено
+  дистрибьютора и состояние unit-переводов не сохранялось на диск — обе
+  ошибки исправлены). Custody-события встают в очередь чекпоинта L1 и
+  уходят при следующем интервале ≥5 блоков.
+- **Этикетки**: `labelgen -brand cantabria` — бирюзовая шапка с эмблемой,
+  эмблема в центре публичного QR (коррекция H, вырез 19%), WinAnsi для
+  испанской диакритики, исправлен невалидный поток PDF (Td вне BT/ET ломал
+  раскладку в Okular/Evince). Превью — `docs/cantabria-labels/`.
+- **QR для презентации**: `tools/qr-studio` (SVG, стили light/ink/dark,
+  эмблема в центре) и готовые ES-слайды — `docs/cantabria-qr/`.

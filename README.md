@@ -66,6 +66,8 @@ The core protection is cryptographic, not behavioral:
 | `docs/CHECKPOINT_V3_ACTIVATION_RU.md` | Checkpoint v3 (registry metadata) activation plan — frozen until a coordinated network upgrade |
 | `docs/checker-screenshot.png` | Web checker screenshot |
 | `docs/finance-screenshot.png` | Finance contour panel screenshot (escrow / installments / bonuses, ledger) |
+| `docs/cantabria-qr/` | Branded QR codes and ES presentation cards for the Cantabria Labs pilot |
+| `docs/cantabria-labels/` | Cantabria Labs print-label profile previews (`labelgen -brand cantabria`) |
 | `schemas/` | Metadata schemas (`com.geocoin.parts.unit/v1`, custody/v1, canonical CBOR) |
 | `libs/merkle/` | Shared Merkle module: streaming reduction, canonical pairing, proofs, tests |
 | `services/provisioning/` | Streaming batch generator: unit_id + claim_code (Base58), batch_root |
@@ -107,7 +109,9 @@ mainnet client node.
   `/batch/{id}`. The "Demo scan" button appears only when the backend is
   started with `-demo-scan` (demo stands). The checker is multilingual
   (RU / EN / DE / ES / ZH), same switcher as the GeoCoin website; the choice
-  is remembered in `localStorage`.
+  is remembered in `localStorage`. `-brand <name>` re-skins the checker for a
+  client from `services/backend/internal/api/web/brands/<name>/` (shipped
+  profile: `cantabria` — Cantabria Labs palette, Cabin, Spanish by default).
 - Finance panel: `http://127.0.0.1:8091/` — KPIs, contracts (escrow /
   installments / bonuses), tranche progress, ledger with hash chain and
   checkpoints, settlement report downloads. `-demo` adds simulation buttons
@@ -124,7 +128,7 @@ mainnet client node.
 | GET | `/api/unit/{id}` | status, scan counter, risk score, flags, custody path |
 | GET | `/api/unit-by-code/{code}` | resolve a unit by public code |
 | POST | `/api/scan` | record a scan `{unit_id, lat, lon, ts?, source?}` |
-| POST | `/api/redeem` | redemption `{unit_id, claim_code, vin?}` |
+| POST | `/api/redeem` | redemption `{unit_id, claim_code}` |
 | POST | `/api/custody/transfer` | batch transfer "Factory → Dealer" with a geofence |
 | POST | `/api/anchor` | anchor pending redemptions with an L1 checkpoint |
 | GET | `/api/batch/{id}` | batch summary |
@@ -320,6 +324,8 @@ GeoCoin**: оно подключается к полному узлу GeoCoin п
 | `docs/CHECKPOINT_V3_ACTIVATION_RU.md` | План включения чекпоинтов v3 (metadata реестра) — заморожен до координированного обновления сети |
 | `docs/checker-screenshot.png` | Скриншот web-checker |
 | `docs/finance-screenshot.png` | Скриншот панели финансового контура (эскроу / рассрочки / бонусы, журнал) |
+| `docs/cantabria-qr/` | Брендовые QR и ES-карточки презентации для пилота Cantabria Labs |
+| `docs/cantabria-labels/` | Превью тиражных этикеток Cantabria Labs (`labelgen -brand cantabria`) |
 | `schemas/` | Схемы метаданных (`com.geocoin.parts.unit/v1`, custody/v1, canonical CBOR) |
 | `libs/merkle/` | Общий Merkle-модуль: потоковая редукция, canonical-паринг, пруфы, тесты |
 | `services/provisioning/` | Потоковый генератор батчей: unit_id + claim_code (Base58), batch_root |
@@ -359,7 +365,9 @@ mainnet-клиент (синхронизация без майнинга).
   (Завод → дилер), вердикты (оригинал / серый импорт / критическая аномалия /
   уже погашена), панель погашения кодом под скретчем, страница партии
   `/batch/{id}`. Кнопка «Демо-скан» появляется только при запуске backend с
-  `-demo-scan` (стенды).
+  `-demo-scan` (стенды). Флаг `-brand <имя>` переодевает чекер под клиента
+  профилем из `services/backend/internal/api/web/brands/<имя>/` (вшит профиль
+  `cantabria` — палитра Cantabria Labs, Cabin, испанский по умолчанию).
 - Панель финансового контура: `http://127.0.0.1:8091/` — KPI, договоры
   (эскроу / рассрочки / бонусы), прогресс траншей, журнал с хеш-цепочкой и
   чекпоинтами, скачивание settlement-отчётов. `-demo` добавляет кнопки
@@ -372,7 +380,7 @@ mainnet-клиент (синхронизация без майнинга).
 | GET | `/api/unit/{id}` | статус, счётчик сканов, risk score, флаги, custody-путь |
 | GET | `/api/unit-by-code/{code}` | найти единицу по публичному коду |
 | POST | `/api/scan` | фиксация скана `{unit_id, lat, lon, ts?, source?}` |
-| POST | `/api/redeem` | погашение `{unit_id, claim_code, vin?}` |
+| POST | `/api/redeem` | погашение `{unit_id, claim_code}` |
 | POST | `/api/custody/transfer` | передача партии «Завод → Дилер» с геозоной |
 | POST | `/api/anchor` | якорение очереди погашений чекпоинтом L1 |
 | GET | `/api/batch/{id}` | сводка по партии |
@@ -500,7 +508,7 @@ RPC (тот же API). Бинарник ноды и статические би�
 
 Целевой профиль: **крупные производители и бренды сериализованных товаров**
 (масштаб прототипа: 1 000 000 единиц); backend эксплуатирует производитель.
-Опциональные отраслевые идентификаторы (VIN и т.п.) — только хеш с off-chain
-солью. Следующие шаги — раздел «Дальше» в `PROGRESS_MEMO.md`
+Опциональные отраслевые идентификаторы (серийный номер, номер агрегата) -
+только хеш с off-chain солью. Следующие шаги — раздел «Дальше» в `PROGRESS_MEMO.md`
 (типография, Android-кошелёк, freeze-кворум, RocksDB, защита `/api/scan`) и
 дорожная карта финансового контура в `docs/FINANCE_MVP_RU.md`.

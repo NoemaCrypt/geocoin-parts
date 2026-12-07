@@ -110,8 +110,10 @@ func (c *CustodyRegistry) HolderForUnit(unitID [32]byte, batchID [32]byte) (*Bat
 	return cur, ok
 }
 
-// TransferUnit — custody отдельной единицы (override партии).
-func (c *CustodyRegistry) TransferUnit(unitID [32]byte, zone DealerZone, ts int64) {
+// TransferUnit — custody отдельной единицы (override партии). Новая запись
+// единицы наследует историю партии, иначе путь товара терял звено:
+// «завод → дистрибьютор → аптека» превращался в «завод → аптека».
+func (c *CustodyRegistry) TransferUnit(unitID, batchID [32]byte, zone DealerZone, ts int64) *BatchCustody {
 	if zone.RadiusKm <= 0 {
 		zone.RadiusKm = 300
 	}
@@ -123,6 +125,15 @@ func (c *CustodyRegistry) TransferUnit(unitID [32]byte, zone DealerZone, ts int6
 	cur, ok := c.units[unitID]
 	if !ok {
 		cur = &BatchCustody{Holder: "factory", LastChange: ts}
+		if b, ok := c.batches[batchID]; ok && b != nil {
+			cur.Holder = b.Holder
+			cur.History = append([]CustodyEvent(nil), b.History...)
+			cur.LastChange = b.LastChange
+			if b.Zone != nil {
+				z := *b.Zone
+				cur.Zone = &z
+			}
+		}
 		c.units[unitID] = cur
 	}
 	ev := CustodyEvent{From: cur.Holder, To: zone.DealerID, Zone: zone, TS: ts, Label: hexID(unitID)}
@@ -130,6 +141,8 @@ func (c *CustodyRegistry) TransferUnit(unitID [32]byte, zone DealerZone, ts int6
 	cur.Holder = zone.DealerID
 	cur.Zone = &zone
 	cur.LastChange = ts
+	c.persistLocked()
+	return cur
 }
 
 // EventsSince — все события custody (для якорения в state_root).

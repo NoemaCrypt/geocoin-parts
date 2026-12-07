@@ -63,9 +63,8 @@ curl -s "$API/api/unit/$UNIT" | JQ '["message"]'
 
 echo
 echo "== Шаг 4: мастер вскрывает упаковку и погашает деталь =="
-VIN_HASH=$(python3 -c "import hashlib;print(hashlib.sha256(b'geocoin:parts:vinsalt:v0:WP0ZZZ99ZTS392125').hexdigest())")
 curl -s "$API/api/redeem" -H 'Content-Type: application/json' \
-  -d "{\"unit_id\":\"$UNIT\",\"claim_code\":\"$CODE\",\"vin\":\"$VIN_HASH\"}" \
+  -d "{\"unit_id\":\"$UNIT\",\"claim_code\":\"$CODE\"}" \
   | JQ '["message"]'
 
 echo
