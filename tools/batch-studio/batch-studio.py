@@ -47,7 +47,8 @@ I18N = {
     "ru": {
         "langName": "Русский", "subtitle": "ВЫПУСК ТИРАЖА · provision → labelgen → чекер",
         "newBatch": "НОВЫЙ ТИРАЖ", "fLabel": "Метка партии", "fUnits": "Единиц в тираже",
-        "fUrl": "URL проверки (QR)", "fDir": "Каталог вывода",
+        "fBrand": "Бренд этикетки", "brandTip": "оформление этикетки: GeoCoin — базовое, Cantabria Labs — профиль клиента",
+                "fUrl": "URL проверки (QR)", "fDir": "Каталог вывода",
         "fItem": "Наименование имущества", "fIssue": "Адрес выпуска (типография)",
         "fRecipient": "Получатель: наименование", "fRecipientAddr": "Получатель: адрес",
         "itemPh": "напр. Фара передняя левая Porsche 977 (лучше латиницей)",
@@ -78,7 +79,8 @@ I18N = {
     "en": {
         "langName": "English", "subtitle": "BATCH ISSUANCE · provision → labelgen → checker",
         "newBatch": "NEW BATCH", "fLabel": "Batch label", "fUnits": "Units in batch",
-        "fUrl": "Verification URL (QR)", "fDir": "Output directory",
+        "fBrand": "Label brand", "brandTip": "label style: GeoCoin — default, Cantabria Labs — client profile",
+                "fUrl": "Verification URL (QR)", "fDir": "Output directory",
         "fItem": "Item name", "fIssue": "Printing facility address",
         "fRecipient": "Recipient: name", "fRecipientAddr": "Recipient: address",
         "itemPh": "e.g. Front left headlight Porsche 977",
@@ -109,7 +111,8 @@ I18N = {
     "de": {
         "langName": "Deutsch", "subtitle": "CHARGEN-AUSGABE · provision → labelgen → Checker",
         "newBatch": "NEUE CHARGE", "fLabel": "Chargen-Label", "fUnits": "Einheiten in der Charge",
-        "fUrl": "Prüf-URL (QR)", "fDir": "Ausgabeverzeichnis",
+        "fBrand": "Etiketten-Marke", "brandTip": "Etikettenstil: GeoCoin — Standard, Cantabria Labs — Kundenprofil",
+                "fUrl": "Prüf-URL (QR)", "fDir": "Ausgabeverzeichnis",
         "fItem": "Bezeichnung des Gegenstands", "fIssue": "Druckadresse (Druckerei)",
         "fRecipient": "Empfänger: Name", "fRecipientAddr": "Empfänger: Adresse",
         "itemPh": "z. B. Vorderer Scheinwerfer links Porsche 977",
@@ -140,7 +143,8 @@ I18N = {
     "es": {
         "langName": "Español", "subtitle": "EMISIÓN DE LOTE · provision → labelgen → verificador",
         "newBatch": "NUEVO LOTE", "fLabel": "Etiqueta del lote", "fUnits": "Unidades en el lote",
-        "fUrl": "URL de verificación (QR)", "fDir": "Directorio de salida",
+        "fBrand": "Marca de la etiqueta", "brandTip": "estilo de etiqueta: GeoCoin — base, Cantabria Labs — perfil del cliente",
+                "fUrl": "URL de verificación (QR)", "fDir": "Directorio de salida",
         "fItem": "Nombre del artículo", "fIssue": "Dirección de impresión",
         "fRecipient": "Destinatario: nombre", "fRecipientAddr": "Destinatario: dirección",
         "itemPh": "p. ej. Faro delantero izquierdo Porsche 977",
@@ -171,7 +175,8 @@ I18N = {
     "zh": {
         "langName": "中文", "subtitle": "批次发行 · provision → labelgen → 验证器",
         "newBatch": "新批次", "fLabel": "批次标签", "fUnits": "批内件数",
-        "fUrl": "验证 URL（二维码）", "fDir": "输出目录",
+        "fBrand": "标签品牌", "brandTip": "标签样式：GeoCoin — 默认，Cantabria Labs — 客户定制",
+                "fUrl": "验证 URL（二维码）", "fDir": "输出目录",
         "fItem": "物品名称", "fIssue": "印刷厂地址",
         "fRecipient": "接收方：名称", "fRecipientAddr": "接收方：地址",
         "itemPh": "例如 保时捷977 左前大灯",
@@ -467,6 +472,9 @@ class BatchStudio(QWidget):
         self.lbl_limit.setText(T("printLimit"))
         self.lbl_open.setText(T("open"))
         self.f_sheet.setItemText(0, T("pdfFmt"))
+        self.lbl_brand.setText(T("fBrand"))
+        self.lbl_brand.setToolTip(T("brandTip"))
+        self.f_brand.setToolTip(T("brandTip"))
         self.btn_open_file.setText(T("btnOpenFile"))
         self.pan_log.title.setText(T("log"))
         if not self.secret_warn.isHidden():
@@ -616,15 +624,27 @@ class BatchStudio(QWidget):
                               ("recipient", "f_recipient"), ("recipient_addr", "f_recipient_addr")):
                 if key in data:
                     getattr(self, attr).setText(data[key])
+            if data.get("brand"):
+                idx = self.f_brand.findData(data["brand"])
+                if idx >= 0:
+                    self.f_brand.setCurrentIndex(idx)
         except Exception:
             pass
 
     def save_form(self) -> None:
         try:
-            FORM_FILE.write_text(json.dumps({
+            data = {}
+            try:
+                data = json.loads(FORM_FILE.read_text())
+            except Exception:
+                pass
+            data.update({
                 "item": self.f_item.text(), "issue": self.f_issue.text(),
                 "recipient": self.f_recipient.text(), "recipient_addr": self.f_recipient_addr.text(),
-            }, ensure_ascii=False, indent=1))
+                "brand": self.f_brand.currentData(),
+            })
+            FORM_FILE.parent.mkdir(parents=True, exist_ok=True)
+            FORM_FILE.write_text(json.dumps(data, ensure_ascii=False, indent=1))
             FORM_FILE.chmod(0o600)
         except Exception:
             pass
@@ -737,6 +757,11 @@ class BatchStudio(QWidget):
         self.f_limit.setValue(24)
         self.f_sheet = QComboBox()
         self.f_sheet.addItems([T("pdfFmt"), "preview.html"])
+        self.f_brand = QComboBox()
+        self.f_brand.addItem("GeoCoin", "geocoin")
+        self.f_brand.addItem("Cantabria Labs", "cantabria")
+        self.f_brand.setFixedWidth(160)
+        self.lbl_brand = QLabel(T("fBrand"))
         self.lbl_limit = QLabel(T("printLimit"))
         grid.addWidget(self.lbl_limit, 0, 0)
         grid.addWidget(self.f_limit, 0, 1)
@@ -744,6 +769,8 @@ class BatchStudio(QWidget):
         self.lbl_open = QLabel(T("open"))
         grid.addWidget(self.lbl_open, 1, 0)
         grid.addWidget(self.f_sheet, 1, 1)
+        grid.addWidget(self.lbl_brand, 2, 0)
+        grid.addWidget(self.f_brand, 2, 1)
         grid.setColumnStretch(1, 1)
         lay.addLayout(grid)
         bar = QHBoxLayout()
@@ -843,12 +870,14 @@ class BatchStudio(QWidget):
         self.proc.readyReadStandardError.connect(lambda: self.log_append(
             self.proc.readAllStandardError().data().decode(errors="replace")))
         self.proc.finished.connect(self.labelgen_done)
-        self.log_append(f"$ labelgen -batch {self.batch_dir} -limit {self.f_limit.value()} -public-url {self.f_url.text()}")
+        self.log_append(f"$ labelgen -batch {self.batch_dir} -limit {self.f_limit.value()}"
+                        f" -public-url {self.f_url.text()} -brand {self.f_brand.currentData()}")
         self.proc.start(str(BIN / "labelgen"),
                         ["-batch", str(self.batch_dir),
                          "-out", str(self.batch_dir / "labels"),
                          "-limit", str(self.f_limit.value()),
-                         "-public-url", self.f_url.text()])
+                         "-public-url", self.f_url.text(),
+                         "-brand", self.f_brand.currentData() or "geocoin"])
         self.labels_dir = self.batch_dir / "labels"
 
     def labelgen_done(self, code: int, _st) -> None:
@@ -890,6 +919,7 @@ def main() -> None:
     except Exception:
         pass
     win = BatchStudio()
+    win.load_form()
     win.show()
     sys.exit(app.exec())
 
