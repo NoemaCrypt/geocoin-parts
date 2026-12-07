@@ -197,7 +197,7 @@
           <div class="frow">
             <div><label class="fl">Партия (batch_id)</label><input class="field" id="esc-batch" value="DEMO-LOT-0001"></div>
             <div><label class="fl">Сумма, мажорные</label><input class="field" id="esc-sum" value="4800000"></div>
-            <div><label class="fl">Валюта</label><input class="field" id="esc-cur" value="RUB"></div>
+            <div><label class="fl">Валюта</label><input class="field" id="esc-cur" value="EUR"></div>
           </div>
           <div class="frow">
             <div><label class="fl">Производитель</label><input class="field" id="esc-mfr" value="АО «ФармЗавод»"></div>
@@ -223,7 +223,7 @@
             <div><label class="fl">Партия (batch_id)</label><input class="field" id="ins-batch" value="DEMO-LOT-0001"></div>
             <div><label class="fl">Сумма, мажорные</label><input class="field" id="ins-sum" value="2400000"></div>
             <div><label class="fl">Срок, дней</label><input class="field" id="ins-term" value="90"></div>
-            <div><label class="fl">Валюта</label><input class="field" id="ins-cur" value="RUB"></div>
+            <div><label class="fl">Валюта</label><input class="field" id="ins-cur" value="EUR"></div>
           </div>
           <div class="frow">
             <div><label class="fl">Производитель</label><input class="field" id="ins-mfr" value="АО «ФармЗавод»"></div>
@@ -249,7 +249,7 @@
           <div class="frow">
             <div><label class="fl">Партия (batch_id)</label><input class="field" id="bon-batch" value="DEMO-LOT-0001"></div>
             <div><label class="fl">Пул бонусов, мажорные</label><input class="field" id="bon-pool" value="240000"></div>
-            <div><label class="fl">Валюта</label><input class="field" id="bon-cur" value="RUB"></div>
+            <div><label class="fl">Валюта</label><input class="field" id="bon-cur" value="EUR"></div>
           </div>
           <div class="frow">
             <div><label class="fl">Аптечная сеть (chain_id)</label><input class="field" id="bon-chain" value="pharm-minsk-north"></div>
@@ -343,9 +343,9 @@ function render() {
   // KPI
   const k = STATE.kpi;
   $('kpis').innerHTML = `
-    <div class="kpi gold"><div class="t">Эскроу под защитой</div><div class="v">${money(k.escrow_locked, '')}</div><div class="s">заблокированные депозиты дистрибьюторов</div></div>
-    <div class="kpi"><div class="t">К выплате сейчас</div><div class="v">${money(k.payable_now, '')}</div><div class="s">транши рассрочек, ожидавшие порога</div></div>
-    <div class="kpi ok"><div class="t">Бонусы начислены</div><div class="v">${money(k.bonuses_accrued, '')}</div><div class="s">ретро-бонусы по подтверждённым погашениям</div></div>
+    <div class="kpi gold"><div class="t">Эскроу под защитой</div><div class="v">${money(k.escrow_locked, STATE.currency || 'EUR')}</div><div class="s">заблокированные депозиты дистрибьюторов</div></div>
+    <div class="kpi"><div class="t">К выплате сейчас</div><div class="v">${money(k.payable_now, STATE.currency || 'EUR')}</div><div class="s">транши рассрочек, ожидавшие порога</div></div>
+    <div class="kpi ok"><div class="t">Бонусы начислены</div><div class="v">${money(k.bonuses_accrued, STATE.currency || 'EUR')}</div><div class="s">ретро-бонусы по подтверждённым погашениям</div></div>
     <div class="kpi ${k.blocked_units ? 'danger' : ''}"><div class="t">Серые погашения</div><div class="v">${k.blocked_units}</div><div class="s">вне разрешённых стран — без начислений</div></div>`;
 
   // balances

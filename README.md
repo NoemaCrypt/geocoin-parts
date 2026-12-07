@@ -117,9 +117,9 @@ mainnet client node.
   checkpoints, settlement report downloads. `-demo` adds simulation buttons
   for batch `DEMO-LOT-0001`.
 
-![GeoCoin Parts web checker](docs/checker-screenshot.png)
+![GeoCoin Parts web checker, Cantabria Labs pilot branding](docs/checker-screenshot.png)
 
-![GeoCoin Parts finance contour panel — KPIs, contract balances and the ledger hash chain](docs/finance-screenshot.png)
+![GeoCoin Parts finance contour panel — KPIs in EUR, contract balances and the ledger hash chain](docs/finance-screenshot.png)
 
 ## Backend API (summary)
 
@@ -187,11 +187,11 @@ prototype with REST API, factory panel and automatic settlement reports.
 
 **Control run on the stand** (200-unit lot, three contracts):
 
-| Contract | Amount (RUB) | Result |
+| Contract | Amount (EUR) | Result |
 | --- | --- | --- |
-| Escrow DvP (ESC) | 4 800 000,00 | paid automatically on acceptance in the licensed geofence "Minsk, BY" |
-| Installment, 90 days (INS) | 2 400 000,00 | tranche 720 000,00 opened at 25 % verified sell-through (50 % → 720 000,00; 75 % → 960 000,00) |
-| Retro-bonus pool (BON) | 240 000,00 | 96 000,00 accrued for 80 redemptions in the allowed country; 24 000,00 blocked for 20 "grey" redemptions |
+| Escrow DvP (ESC) | 48 000,00 | paid automatically on acceptance in the licensed geofence "Madrid, ES" |
+| Installment, 90 days (INS) | 24 000,00 | tranche 7 200,00 opened at 25 % verified sell-through (50 % → 7 200,00; 75 % → 9 600,00) |
+| Retro-bonus pool (BON) | 2 400,00 | 960,00 accrued for 80 redemptions in the allowed country; 240,00 blocked for 20 "grey" redemptions |
 
 **Works now / roadmap** (Section 5 of the document):
 
@@ -441,11 +441,11 @@ settlement-отчётами.
 
 **Контрольный прогон на стенде** (партия 200 упаковок, три договора):
 
-| Договор | Сумма (руб.) | Результат |
+| Договор | Сумма (EUR) | Результат |
 | --- | --- | --- |
-| Эскроу DvP (ESC) | 4 800 000,00 | выплачен автоматически при приёмке в лицензированной геозоне «Минск, BY» |
-| Рассрочка, 90 дней (INS) | 2 400 000,00 | транш 720 000,00 открыт при 25 % подтверждённого выбытия (50 % → 720 000,00; 75 % → 960 000,00) |
-| Пул ретро-бонусов (BON) | 240 000,00 | начислено 96 000,00 за 80 погашений в разрешённой стране; заблокировано 24 000,00 по 20 «серым» погашениям |
+| Эскроу DvP (ESC) | 48 000,00 | выплачен автоматически при приёмке в лицензированной геозоне «Мадрид, ES» |
+| Рассрочка, 90 дней (INS) | 24 000,00 | транш 7 200,00 открыт при 25 % подтверждённого выбытия (50 % → 7 200,00; 75 % → 9 600,00) |
+| Пул ретро-бонусов (BON) | 2 400,00 | начислено 960,00 за 80 погашений в разрешённой стране; заблокировано 240,00 по 20 «серым» погашениям |
 
 **«Работает сейчас / в дорожной карте»** (раздел 5 документа):
 

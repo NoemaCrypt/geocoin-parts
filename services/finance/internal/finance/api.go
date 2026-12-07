@@ -98,7 +98,7 @@ func (r *escrowReq) validate() error {
                 return errors.New("сумма договора должна быть положительной")
         }
         if r.Currency == "" {
-                r.Currency = "RUB"
+                r.Currency = DefaultCurrency
         }
         if len(r.Currency) != 3 {
                 return errors.New("currency: трёхбуквенный код ISO-4217")
@@ -263,11 +263,11 @@ func (s *Server) handleCreateBonus(w http.ResponseWriter, r *http.Request) {
                 return
         }
         if len(req.AllowedCountries) == 0 {
-                fail(w, 400, "VALIDATION", "укажите allowed_countries (ISO-3166, напр. [\"BY\"])")
+                fail(w, 400, "VALIDATION", "укажите allowed_countries (ISO-3166, напр. [\"ES\"])")
                 return
         }
         if req.Currency == "" {
-                req.Currency = "RUB"
+                req.Currency = DefaultCurrency
         }
         name := req.ChainName
         if name == "" {
@@ -398,10 +398,22 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
                         kpi.BlockedUnits += c.BlockedUnits
                 }
         }
+        // валюта контура — та, что преобладает в договорах (по умолчанию EUR)
+        currency := DefaultCurrency
+        if len(contracts) > 0 {
+                currency = contracts[0].Currency
+                for _, c := range contracts {
+                        if c.Currency != currency {
+                                currency = DefaultCurrency
+                                break
+                        }
+                }
+        }
         writeJSON(w, map[string]any{
                 "ok":          true,
                 "demo":        s.Demo,
                 "source":      s.Source,
+                "currency":    currency,
                 "ledger_root": s.Eng.led.Root(),
                 "checkpoints": s.Eng.led.Checkpoints(),
                 "kpi":         kpi,

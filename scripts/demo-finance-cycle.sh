@@ -36,10 +36,10 @@ BATCH_DIR="$OUT/batch-0001"
 if [[ ! -f "$BATCH_DIR/batch.json" ]]; then
   log "Генерация партии (provision, 200 упаковок)"
   (cd services/provisioning && go run ./cmd/provision -n 200 -out "$BATCH_DIR" \
-    -label "PHARMA-INSULIN-LOT-2026-12" \
-    -item "Инсулин гларгин 100 МЕ/мл, 3 мл" \
-    -issue-address "Типография №2, см. print-manifest" \
-    -recipient "АО «ФармДистр», Минск")
+    -label "HELIOCARE-360-LOTE-2026-12" \
+    -item "HELIOCARE 360 FLUID CREAM SPF50" \
+    -issue-address "CANTABRIA LABS SL, Cantabria" \
+    -recipient "Distribuidor oficial, Madrid")
 fi
 BATCH_ID=$(python3 -c "import json;print(json.load(open('$BATCH_DIR/batch.json'))['batch_id'])")
 log "Партия: batch_id=$BATCH_ID"
@@ -64,39 +64,39 @@ for i in $(seq 1 30); do
 done
 
 # 4. Три договора финансового контура
-log "Сценарий А: эскроу DvP (сумма контракта 4 800 000 RUB)"
+log "Сценарий А: эскроу DvP (сумма контракта 48 000,00 EUR)"
 curl -sf -X POST "$FIN/api/finance/escrow" -H 'Content-Type: application/json' -d '{
-  "batch_id": "'"$BATCH_ID"'", "sum_major": 4800000, "currency": "RUB",
-  "manufacturer": "АО «ФармЗавод»", "distributor": "АО «ФармДистр»",
-  "zone": {"dealer_id": "dist-minsk", "name": "Минск", "country": "BY"},
+  "batch_id": "'"$BATCH_ID"'", "sum_major": 48000, "currency": "EUR",
+  "manufacturer": "Cantabria Labs SL", "distributor": "Distribuidor oficial, Madrid",
+  "zone": {"dealer_id": "dist-madrid", "name": "Мадрид", "country": "ES"},
   "auto_release": true}' | py 'd["contract"]["id"]' > "$OUT/esc.id"
 ESC=$(cat "$OUT/esc.id"); echo "  эскроу: $ESC (статус draft)"
 
 log "Сценарий Б: рассрочка 90 дней, транши 25%→30% / 50%→30% / 75%→40%"
 curl -sf -X POST "$FIN/api/finance/installment" -H 'Content-Type: application/json' -d '{
-  "batch_id": "'"$BATCH_ID"'", "sum_major": 2400000, "currency": "RUB", "term_days": 90,
-  "manufacturer": "АО «ФармЗавод»", "distributor": "АО «ФармДистр»",
-  "zone": {"dealer_id": "dist-minsk", "name": "Минск", "country": "BY"},
+  "batch_id": "'"$BATCH_ID"'", "sum_major": 24000, "currency": "EUR", "term_days": 90,
+  "manufacturer": "Cantabria Labs SL", "distributor": "Distribuidor oficial, Madrid",
+  "zone": {"dealer_id": "dist-madrid", "name": "Мадрид", "country": "ES"},
   "tranches": [{"redeem_pct": 25, "pay_pct": 30}, {"redeem_pct": 50, "pay_pct": 30}, {"redeem_pct": 75, "pay_pct": 40}]}' \
   | py 'd["contract"]["id"]' > "$OUT/ins.id"
 INS=$(cat "$OUT/ins.id"); echo "  рассрочка: $INS"
 
-log "Сценарий В: ретро-бонусы сети «Аптеки Здоровье» (пул 240 000 RUB, только BY)"
+log "Сценарий В: ретро-бонусы сети «Farmacias de Madrid» (пул 2 400,00 EUR, только ES)"
 curl -sf -X POST "$FIN/api/finance/bonus" -H 'Content-Type: application/json' -d '{
-  "batch_id": "'"$BATCH_ID"'", "pool_major": 240000, "currency": "RUB",
-  "chain_id": "pharm-minsk-north", "chain_name": "Аптеки «Здоровье»",
-  "allowed_countries": ["BY"], "manufacturer": "АО «ФармЗавод»"}' \
+  "batch_id": "'"$BATCH_ID"'", "pool_major": 2400, "currency": "EUR",
+  "chain_id": "farmacias-madrid", "chain_name": "Farmacias de Madrid",
+  "allowed_countries": ["ES"], "manufacturer": "Cantabria Labs SL"}' \
   | py 'd["contract"]["id"]' > "$OUT/bon.id"
-BON=$(cat "$OUT/bon.id"); echo "  бонусы: $BON (пул/упаковку: 240 000/200 = 1 200 RUB)"
+BON=$(cat "$OUT/bon.id"); echo "  бонусы: $BON (пул/упаковку: 2 400/200 = 12,00 EUR)"
 
 # 5. Депозит дистрибьютора → отгрузка → приёмка в геозоне → авто-выплата
 log "Эскроу: блокируем депозит дистрибьютора"
 curl -sf -X POST "$FIN/api/finance/escrow/$ESC/lock" -d '{}' | py 'd["contract"]["status"]'
 
-log "Отгрузка: custody-перевод партии дистрибьютору (приёмка на складе Минск)"
+log "Отгрузка: custody-перевод партии дистрибьютору (приёмка на складе Мадрид)"
 curl -sf -X POST "$API/api/custody/transfer" -H 'Content-Type: application/json' -d '{
   "batch_id": "'"$BATCH_ID"'",
-  "zone": {"dealer_id": "dist-minsk", "name": "Минск", "country": "BY", "lat": 53.9, "lon": 27.56, "radius_km": 300}}' | py 'd["ok"]'
+  "zone": {"dealer_id": "dist-madrid", "name": "Мадрид", "country": "ES", "lat": 40.4168, "lon": -3.7038, "radius_km": 600}}' | py 'd["ok"]'
 
 sleep 3  # сверка finance → приёмка → авто-выплата + settlement-отчёт
 curl -sf "$FIN/api/finance/contract/$ESC" | py '"  статус эскроу: "+d["contract"]["status"]+" · выплата: "+str(d["contract"]["released_at"]>0)'
@@ -125,27 +125,27 @@ print(f"  погашено {ok} (пропущено уже погашенных/
 PYEOF
 }
 
-log "Продажи: 50 упаковок погашены в Минске (BY, разрешённая зона)"
+log "Продажи: 50 упаковок погашены в Мадриде (ES, разрешённая зона)"
 redeem 50 "$BATCH_DIR/secrets.tsv"
 sleep 3
 curl -sf "$FIN/api/finance/contract/$INS" | py '"  рассрочка: доля выбытия "+str(100*d["contract"]["units_redeemed"]//d["contract"]["units_total"])+"%, транш 1: "+d["contract"]["tranches"][0]["status"]'
-curl -sf "$FIN/api/finance/contract/$BON" | py '"  бонусы: начислено "+str(d["contract"].get("accrued_money",0)//100)+" RUB"'
+curl -sf "$FIN/api/finance/contract/$BON" | py '"  бонусы: начислено "+str(d["contract"].get("accrued_money",0)//100)+" EUR"'
 
 log "Выплата транша 1 рассрочки (settlement-отчёт)"
-curl -sf -X POST "$FIN/api/finance/installment/$INS/pay" -H 'Content-Type: application/json' -d '{"tranche": 0}' | py '"  проводка seq "+str(d["entry"]["seq"])+": "+d["entry"]["kind"]+" "+str(d["entry"]["amount"]//100)+" RUB"'
+curl -sf -X POST "$FIN/api/finance/installment/$INS/pay" -H 'Content-Type: application/json' -d '{"tranche": 0}' | py '"  проводка seq "+str(d["entry"]["seq"])+": "+d["entry"]["kind"]+" "+str(d["entry"]["amount"]//100)+" EUR"'
 
-log "Серый экспорт: следующие 20 НЕпроданных упаковок уходят в зону Варшавы (PL)"
+log "Серый экспорт: следующие 20 НЕпроданных упаковок уходят в зону Касабланки (MA)"
 # юниты 51..70 (после 50 проданных) — переводим на склад dist-warsaw ДО погашения
 PL_UNITS=$(head -n 71 "$BATCH_DIR/units.csv" | tail -n 20 | cut -d, -f1)
 for u in $PL_UNITS; do
   curl -sf -X POST "$API/api/custody/transfer" -H 'Content-Type: application/json' \
-    -d '{"unit_id": "'"$u"'", "zone": {"dealer_id": "dist-warsaw", "name": "Варшава", "country": "PL", "lat": 52.23, "lon": 21.01, "radius_km": 150}}' >/dev/null
+    -d '{"unit_id": "'"$u"'", "zone": {"dealer_id": "dist-casablanca", "name": "Касабланка", "country": "MA", "lat": 33.5731, "lon": -7.5898, "radius_km": 150}}' >/dev/null
 done
 redeem 20 "$BATCH_DIR/secrets.tsv"
 sleep 3
-curl -sf "$FIN/api/finance/contract/$BON" | py '"  бонусы: заблокировано серых "+str(d["contract"].get("blocked_units",0))+" уп. ("+str(d["contract"].get("blocked_money",0)//100)+" RUB не начислено)"'
+curl -sf "$FIN/api/finance/contract/$BON" | py '"  бонусы: заблокировано серых "+str(d["contract"].get("blocked_units",0))+" уп. ("+str(d["contract"].get("blocked_money",0)//100)+" EUR не начислено)"'
 
-log "Продажи: 30 упаковок в Минске (итого 100/200 = 50%) — транш 2 открыт"
+log "Продажи: 30 упаковок в Мадриде (итого 100/200 = 50%) — транш 2 открыт"
 redeem 30 "$BATCH_DIR/secrets.tsv"
 sleep 3
 curl -sf "$FIN/api/finance/contract/$INS" | py '"  транш 2: "+d["contract"]["tranches"][1]["status"]+" (порог 50%)"'
@@ -160,9 +160,11 @@ import sys, json
 d = json.load(sys.stdin)
 k = d['kpi']
 print(f\"  договоров: {k['contracts']}\")
-print(f\"  эскроу под защитой: {k['escrow_locked']/100:,.0f} RUB\")
-print(f\"  к выплате: {k['payable_now']/100:,.0f} RUB\")
-print(f\"  бонусы начислены: {k['bonuses_accrued']/100:,.0f} RUB, серых: {k['blocked_units']} уп.\")
+def eur(m):
+    return f\"{m/100:,.2f}\".replace(\",\", \" \").replace(\".\", \",\")
+print(f\"  эскроу под защитой: {eur(k['escrow_locked'])} EUR\")
+print(f\"  к выплате: {eur(k['payable_now'])} EUR\")
+print(f\"  бонусы начислены: {eur(k['bonuses_accrued'])} EUR, серых: {k['blocked_units']} уп.\")
 print(f\"  корень журнала: {d['ledger_root'][:32]}…\")
 print(f\"  settlement-отчётов: {len(d['reports'])}\")
 "

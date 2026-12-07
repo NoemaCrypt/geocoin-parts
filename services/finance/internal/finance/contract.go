@@ -64,12 +64,15 @@ type Zone struct {
 }
 
 // Contract — договор финансового контура.
+// DefaultCurrency — валюта контура, если запрос не указал свою.
+const DefaultCurrency = "EUR"
+
 type Contract struct {
 	ID           string    `json:"id"` // ESC-0001 / INS-0001 / BON-0001
 	Kind         string    `json:"kind"`
 	BatchID      string    `json:"batch_id"`            // партия учётного контура
 	Label        string    `json:"label,omitempty"`     // человекочитаемая метка партии
-	Currency     string    `json:"currency"`            // ISO-4217 (RUB/EUR/…)
+	Currency     string    `json:"currency"`            // ISO-4217 (EUR по умолчанию)
 	Sum          Money     `json:"sum"`                 // сумма договора (минорные единицы)
 	Manufacturer string    `json:"manufacturer"`        // наименование/идентификатор завода
 	Distributor  string    `json:"distributor"`         // наименование/идентификатор дистрибьютора

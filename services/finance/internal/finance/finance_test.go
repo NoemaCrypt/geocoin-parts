@@ -19,9 +19,9 @@ func newTestEngine(t *testing.T, demoUnits int) (*Engine, *DemoSource, *Contract
 	led := NewLedger("")
 	eng := NewEngine(store, led, src, src, t.TempDir())
 	c := store.Create(&Contract{
-		Kind: KindEscrow, BatchID: batchID, Currency: "RUB",
+		Kind: KindEscrow, BatchID: batchID, Currency: "EUR",
 		Sum: 4_800_000_00, Manufacturer: "Завод", Distributor: "ФармДистр",
-		Zone:        Zone{DealerID: "dist-minsk", Name: "Минск", Country: "BY"},
+		Zone:        Zone{DealerID: "dist-madrid", Name: "Мадрид", Country: "ES"},
 		AutoRelease: true,
 	})
 	return eng, src, c
@@ -72,7 +72,7 @@ func TestEscrowFlow(t *testing.T) {
 		t.Fatalf("чужая геозона не должна принимать: %s", got.Status)
 	}
 	// приёмка в геозоне дистрибьютора → accepted → auto-release
-	_ = src.DemoTransfer(c.BatchID, "dist-minsk", "Минск", "BY")
+	_ = src.DemoTransfer(c.BatchID, "dist-madrid", "Мадрид", "ES")
 	eng.Reconcile(c.ID)
 	got, _ = eng.store.Get(c.ID)
 	if got.Status != StatusReleased {
@@ -87,14 +87,14 @@ func TestEscrowFlow(t *testing.T) {
 	}
 	// балансы: escrow=0, mfr=+sum, dist=-sum
 	bal := eng.led.Balances()
-	if bal[c.AccountEscrow()+"|RUB"] != 0 {
-		t.Fatalf("escrow баланс %d != 0", bal[c.AccountEscrow()+"|RUB"])
+	if bal[c.AccountEscrow()+"|EUR"] != 0 {
+		t.Fatalf("escrow баланс %d != 0", bal[c.AccountEscrow()+"|EUR"])
 	}
-	if bal[c.AccountMfr()+"|RUB"] != c.Sum {
-		t.Fatalf("mfr баланс %d != %d", bal[c.AccountMfr()+"|RUB"], c.Sum)
+	if bal[c.AccountMfr()+"|EUR"] != c.Sum {
+		t.Fatalf("mfr баланс %d != %d", bal[c.AccountMfr()+"|EUR"], c.Sum)
 	}
-	if bal[c.AccountDist()+"|RUB"] != -c.Sum {
-		t.Fatalf("dist баланс %d != %d", bal[c.AccountDist()+"|RUB"], -c.Sum)
+	if bal[c.AccountDist()+"|EUR"] != -c.Sum {
+		t.Fatalf("dist баланс %d != %d", bal[c.AccountDist()+"|EUR"], -c.Sum)
 	}
 }
 
@@ -113,7 +113,7 @@ func TestInstallmentTranches(t *testing.T) {
 	eng.store.Save(c)
 
 	// 10% — тишина
-	_, _ = src.DemoRedeem(c.BatchID, 24, "BY")
+	_, _ = src.DemoRedeem(c.BatchID, 24, "ES")
 	eng.Reconcile(c.ID)
 	got, _ := eng.store.Get(c.ID)
 	for i, tr := range got.Tranches {
@@ -126,7 +126,7 @@ func TestInstallmentTranches(t *testing.T) {
 		t.Fatalf("выплата до порога: %v", err)
 	}
 	// 25% → транш 0 payable; сумма 30%
-	_, _ = src.DemoRedeem(c.BatchID, 36, "BY") // 60/240 = 25%
+	_, _ = src.DemoRedeem(c.BatchID, 36, "ES") // 60/240 = 25%
 	eng.Reconcile(c.ID)
 	got, _ = eng.store.Get(c.ID)
 	if got.Tranches[0].Status != TranchePayable {
@@ -156,14 +156,14 @@ func TestInstallmentTranches(t *testing.T) {
 func TestBonusGeo(t *testing.T) {
 	eng, src, c := newTestEngine(t, 240)
 	c.Kind = KindBonus
-	c.Pool = 240_000_00 // 1000 ₽ за упаковку при 240 шт
-	c.ChainID = "pharm-minsk"
-	c.AllowedCountries = []string{"BY"}
+	c.Pool = 240_000_00 // 1 000,00 за упаковку при 240 шт
+	c.ChainID = "farmacias-madrid"
+	c.AllowedCountries = []string{"ES"}
 	c.Status = StatusActive
 	eng.store.Save(c)
 
-	_, _ = src.DemoRedeem(c.BatchID, 40, "BY") // разрешено
-	_, _ = src.DemoRedeem(c.BatchID, 5, "PL")  // серый экспорт
+	_, _ = src.DemoRedeem(c.BatchID, 40, "ES") // разрешено
+	_, _ = src.DemoRedeem(c.BatchID, 5, "MA")  // серый экспорт
 	eng.Reconcile(c.ID)
 	got, _ := eng.store.Get(c.ID)
 	want := Money(1000_00) * 40
@@ -203,9 +203,9 @@ func TestLedgerIntegrity(t *testing.T) {
 	dir := t.TempDir()
 	path := dir + "/ledger.json"
 	led := NewLedger(path)
-	_, _ = led.Post("escrow:C1", "dist:D", 100_00, "RUB", EntryEscrowLock, "C1", "")
-	_, _ = led.Post("mfr:M", "escrow:C1", 100_00, "RUB", EntryEscrowRelease, "C1", "")
-	_, _ = led.Post("bonus:pool:B", "bonus:accrued:CH", 5_00, "RUB", EntryBonusAccrual, "B", "")
+	_, _ = led.Post("escrow:C1", "dist:D", 100_00, "EUR", EntryEscrowLock, "C1", "")
+	_, _ = led.Post("mfr:M", "escrow:C1", 100_00, "EUR", EntryEscrowRelease, "C1", "")
+	_, _ = led.Post("bonus:pool:B", "bonus:accrued:CH", 5_00, "EUR", EntryBonusAccrual, "B", "")
 	// дебет == кредит
 	var debit, credit Money
 	for _, v := range led.Balances() {
@@ -235,7 +235,7 @@ func TestLedgerIntegrity(t *testing.T) {
 func TestReconcileIdempotent(t *testing.T) {
 	eng, src, c := newTestEngine(t, 240)
 	_ = eng.LockEscrow(c.ID)
-	_ = src.DemoTransfer(c.BatchID, "dist-minsk", "Минск", "BY")
+	_ = src.DemoTransfer(c.BatchID, "dist-madrid", "Мадрид", "ES")
 	for i := 0; i < 5; i++ {
 		eng.Reconcile(c.ID)
 	}
