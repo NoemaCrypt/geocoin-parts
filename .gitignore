@@ -7,6 +7,8 @@ logs/
 *.pem
 secrets/
 provisioning-out/
+# Презентационные тиражи: этикетки и скретч-коды (секреты) — не в git
+/presentation/
 
 # Build artifacts
 node_modules/
