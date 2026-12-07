@@ -283,6 +283,13 @@ protection) and the finance roadmap in `docs/FINANCE_MVP_RU.md`.
 
 ---
 
+## License
+
+Proprietary, all rights reserved — see [LICENSE](LICENSE). Use, copying and
+distribution require written permission from NoemaCrypt. Third-party
+components keep their own licenses (Go module dependencies, MIT for
+GeographicLib and liboqs).
+
 ## Русский
 
 > **⚠ Прототип (демо-приложение).** Репозиторий — рабочий прототип для будущих
@@ -549,3 +556,10 @@ RPC (тот же API). Бинарник ноды и статические би�
 только хеш с off-chain солью. Следующие шаги — раздел «Дальше» в рабочем мемо
 (типография, Android-кошелёк, freeze-кворум, RocksDB, защита `/api/scan`) и
 дорожная карта финансового контура в `docs/FINANCE_MVP_RU.md`.
+
+## Лицензия
+
+Проприетарная, все права сохранены — см. [LICENSE](LICENSE). Использование,
+копирование и распространение — только с письменного разрешения NoemaCrypt.
+Сторонние компоненты остаются на своих лицензиях (зависимости Go, MIT для
+GeographicLib и liboqs).
