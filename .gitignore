@@ -7,6 +7,9 @@ logs/
 *.pem
 secrets/
 provisioning-out/
+# Рабочий мемо проекта — только локально, история в git + README
+PROGRESS_MEMO.md
+
 # Презентационные тиражи: этикетки и скретч-коды (секреты) — не в git
 /presentation/
 

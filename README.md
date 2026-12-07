@@ -253,8 +253,7 @@ read-only — GeoCoin itself is never modified: this is B2B software built
 
 ## Status
 
-The three accounting-contour stages of the MVP pilot are **closed** (see
-`PROGRESS_MEMO.md`, Russian):
+The three accounting-contour stages of the MVP pilot are **closed**:
 
 1. **(a)** Anchoring to a real degree-load node: accounting sidechain
    (genesis → LOCK_DEPOSIT → REGISTER), batch/redemption checkpoints with
@@ -271,13 +270,14 @@ ledger with checkpoints, factory panel and settlement reports, with tests.
 
 A public showcase is deployed on mainnet: the `parts-units` accounting
 sidechain is registered (`owner GEO1NVcbME…`), batch `batch-0001` is anchored,
-and the checker runs in production mode with anchoring enabled (see
-`PROGRESS_MEMO.md` for server details and DNS TODOs).
+and the checker runs in production mode with anchoring enabled (server
+details and DNS TODOs live in the working memo, which is kept local and is
+not part of the repository).
 
 Target profile: **large manufacturers and brands of serialized products**
 (prototype scale: 1,000,000 units); the backend is operated by the
 manufacturer. Optional product-specific identifiers are hashed only with an
-off-chain salt. Next steps — the "Дальше" section in `PROGRESS_MEMO.md`
+off-chain salt. Next steps — the "Дальше" section of the working memo
 (print partner, Android wallet, freeze quorum, RocksDB, `/api/scan`
 protection) and the finance roadmap in `docs/FINANCE_MVP_RU.md`.
 
@@ -523,7 +523,7 @@ RPC (тот же API). Бинарник ноды и статические би�
 
 ## Статус
 
-Три этапа учётного контура MVP **закрыты** (см. `PROGRESS_MEMO.md`):
+Три этапа учётного контура MVP **закрыты**:
 
 1. **(a)** Якорение в реальную ноду degree-load: учётный сайдчейн
    (genesis → LOCK_DEPOSIT → REGISTER), чекпоинты батчей/погашений с
@@ -541,11 +541,11 @@ RPC (тот же API). Бинарник ноды и статические би�
 Публичная витрина развёрнута в mainnet: учётный сайдчейн `parts-units`
 зарегистрирован (owner `GEO1NVcbME…`), партия `batch-0001` заякорена, чекер
 работает в прод-режиме с включённым якорением (детали сервера и TODO по DNS —
-в `PROGRESS_MEMO.md`).
+в рабочем мемо, он хранится локально и в репозиторий не входит).
 
 Целевой профиль: **крупные производители и бренды сериализованных товаров**
 (масштаб прототипа: 1 000 000 единиц); backend эксплуатирует производитель.
 Опциональные отраслевые идентификаторы (серийный номер, номер агрегата) -
-только хеш с off-chain солью. Следующие шаги — раздел «Дальше» в `PROGRESS_MEMO.md`
+только хеш с off-chain солью. Следующие шаги — раздел «Дальше» в рабочем мемо
 (типография, Android-кошелёк, freeze-кворум, RocksDB, защита `/api/scan`) и
 дорожная карта финансового контура в `docs/FINANCE_MVP_RU.md`.
