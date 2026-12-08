@@ -1,0 +1,71 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/merkle",
+    "crates/core",
+    "crates/provisioning",
+    "crates/labelgen",
+    "crates/qr-studio",
+    "crates/backend",
+    "crates/finance",
+    "crates/batch-studio",
+    "crates/parts-ops",
+    "crates/falcon-signer",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+license = "LicenseRef-Proprietary"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+unwrap_used = "warn"
+expect_used = "warn"
+
+[workspace.dependencies]
+anyhow = "1.0"
+axum = "0.8"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+clap = { version = "4.5", features = ["derive"] }
+csv = "1.3"
+flate2 = "1.0"
+hex = "0.4"
+hmac = "0.12"
+http = "1.2"
+ipnet = "2.10"
+qrcode = "0.14"
+rand = "0.8"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+ripemd = "0.1"
+rusqlite = { version = "0.32", features = ["bundled"] }
+rust-embed = "8.5"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+sha2 = "0.10"
+sha3 = "0.10"
+subtle = "2.6"
+tempfile = "3.15"
+thiserror = "2.0"
+tokio = { version = "1.43", features = ["rt-multi-thread", "macros", "signal", "net", "time", "process", "sync", "io-util"] }
+tower = "0.5"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+url = "2.5"
+zeroize = { version = "1.8", features = ["derive"] }
+
+geocoin-parts-merkle = { path = "crates/merkle" }
+geocoin-parts-core = { path = "crates/core" }
+geocoin-parts-provisioning = { path = "crates/provisioning" }
+geocoin-parts-labelgen = { path = "crates/labelgen" }
+geocoin-falcon-signer = { path = "crates/falcon-signer" }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
+panic = "abort"

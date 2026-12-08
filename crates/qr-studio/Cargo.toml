@@ -1,0 +1,19 @@
+[package]
+name = "geocoin-parts-qr-studio"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "qr-studio"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+qrcode.workspace = true
+geocoin-parts-core.workspace = true
+zeroize.workspace = true
