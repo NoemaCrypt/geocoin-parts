@@ -1,430 +1,214 @@
-# GeoCoin Parts — Anti-Counterfeit Registry ("Banknote" UTXO / One-Time Claim)
+# GeoCoin Parts — Anti-Counterfeit Registry & Financial Contour (Rust Workspace)
 
 ## English
 
-> **⚠ Prototype (demo) application.** This repository is a working prototype
-> built for future business integrations: a reference implementation of the
-> issuance → verification → redemption → custody pipeline on the GeoCoin
-> network. It is deliberately product-agnostic — the same registry covers
-> any serialized goods (electronics, tools, cosmetics, spare parts,
-> collectibles, documents, pharma packaging). The current B2B pilot profile
-> in the client document is pharmaceutical distribution.
+> **⚠ Prototype / Reference B2B Platform.** This repository is a working
+> implementation of the issuance → verification → redemption → custody →
+> settlement pipeline on top of the GeoCoin network. It is product-agnostic
+> (pharma packaging, cosmetics, spare parts, electronics, tools, collectibles).
 
-**GeoCoin Parts is B2B application software** (verification backend, batch
-provisioning, label printing, finance contour) that works as a **client of
-the GeoCoin network**: it talks to a GeoCoin full node over RPC to anchor
-registry state (batch roots, redemptions, custody events) on-chain. It is not
-part of the consensus and does not modify the GeoCoin node software.
+**GeoCoin Parts** is B2B application software built as a single **Rust Cargo
+workspace** (`edition = 2024`, `unsafe_code = "forbid"`, embedded SQLite WAL)
+that acts as a client of a GeoCoin full node over RPC to anchor registry state
+(`batch_root`, redemptions, custody events) on-chain. It is not part of L1
+consensus and does not modify the GeoCoin node codebase.
 
-During development the backend connects to **isolated dev-nets**
-(`degree-load`, `degree-test`) with their own data directories, so the
-production mainnet (`degree`) is untouched. At deployment the same code
-simply points its RPC at a mainnet client node.
+During development, the backend connects only to isolated dev-nets
+(`degree-load`, `degree-test`) with their own data directories, leaving
+mainnet (`degree`) untouched.
 
-## Two contours
+### Two Contours
 
-| Contour | Service | What it records |
+| Contour | Crate / Binary | Responsibilities |
 | --- | --- | --- |
-| Accounting (Модуль 1) | `services/backend` | batch issuance, scans, one-time redemption, custody transfers with geofences, risk flags, L1 checkpoints |
-| Finance (Модуль 2) | `services/finance` | escrow DvP, installment tranches tied to verified sell-through, retro-bonuses, double-entry ledger, settlement reports |
+| Accounting (Module 1) | `crates/backend` (`backend`) | Batch loading, unit verification, scan rate-limiting & HMAC scanner tokens, one-time redemption, custody transfers with geofences, risk engine, L1 anchoring, embedded multilingual web checker (`rust-embed`) |
+| Finance (Module 2) | `crates/finance` (`finance`) | Escrow DvP, sell-through installment tranches, geo-fenced retro-bonuses, double-entry hash-chained SQLite WAL ledger, settlement reports (JSON + CSV), embedded multilingual factory panel |
 
-The finance service consumes the accounting contour over REST
-(`GET /api/batch/{id}/finance`) and turns goods events into financial
-obligations. Real payments stay outside the contour: a settlement report is
-the basis for accounting/bank.
+### Cryptographic Model
 
-## Model
+- **The secret never leaves the label.** A 128-bit claim code (`OsRng`) is
+  printed under a scratch layer (both as a `#fragment` QR URL
+  `<origin>/r#u=<unit>&c=<code>` so the secret never hits HTTP logs or
+  `Referer`, and as a 24-char Bitcoin Base58 code grouped 4×6 without
+  `0/O/I/l`). Hyphens and spaces are stripped before hashing; only
+  `claim_hash = SHA-256("geocoin:parts:claim:v1" || unit_id_32B || canonical_claim_code)`
+  is stored in `units.csv` and verified in constant time.
+- **Canonical 32-byte Merkle (`crates/merkle`).**
+  `leaf = SHA-256("geocoin:parts:leaf:v1" || unit_id || claim_hash)`,
+  `parent = SHA-256("geocoin:parts:node:v1" || min32(a, b) || max32(a, b))`,
+  odd node promoted upward (immune to duplicate-leaf collisions), `MAX_PROOF_DEPTH = 64`.
+- **Content-bound `batch_id`.**
+  `batch_id = SHA-256("geocoin:parts:batch:v1" || batch_root || u32_be(len(label)) || label)`.
+- **Full checkpoint commitment (`state_root`).** Every L1 checkpoint chains
+  the previous `last_anchor_root`, hashes every pending redemption and custody
+  event (`geocoin:parts:event:v1`), and commits all deterministically sorted
+  `(batch_id, batch_root)` pairs.
+- **Secondary risk signals (`crates/core/src/risk.rs`).** WGS84 great-circle
+  geo-velocity (`> 900 km/h`, including simultaneous clones `dt == 0`), unique
+  ~1 km cells in 24 h, and dealer custody geofences (`custody_mismatch` /
+  `custody_critical`). Pre-transfer factory scans are ignored after custody handoff.
 
-The core protection is cryptographic, not behavioral:
-
-- **The secret never leaves the label.** A 128-bit claim code is printed
-  under a scratch layer; on-chain there is only
-  `claim_hash = SHA-256("geocoin:parts:claim:v1" || unit_id || code)`.
-  A counterfeiter can copy the public QR, but cannot learn the secret
-  without opening genuine packaging — and the factory prints each code once.
-- **One-time redemption ("banknote").** Activation (first redemption by the
-  genuine owner) burns the unit: the code is validated against `claim_hash`
-  with a Merkle proof to `batch_root` and can never be used again. A cloned
-  label fails the moment the genuine owner redeems it — every subsequent
-  redemption attempt gets 409 "already redeemed".
-- **Secondary anomaly signals** (risk engine): abnormal verification
-  frequency and scan locations that contradict the custody geofences —
-  useful for spotting clone farms early, but they only complement the
-  hash-based core above.
-- Batch minting via `batch_root` (Merkle); checkpoints of batches,
-  redemptions and custody events are anchored to L1 through an accounting
-  sidechain.
-
-## Layout
+### Repository Layout
 
 | Path | Purpose |
 | --- | --- |
-| `docs/PARTS_REGISTRY_MVP_RU.md` | MVP plan: model, components, phases, threats (Russian) |
-| `docs/FINANCE_MVP_RU.md` | Finance contour MVP: scenarios, API, threats, production path |
-| `docs/B2B_FOUNDATION_RU.md` | B2B products ↔ L1 contract (policy, metadata hash, scope) |
-| `docs/BLOCKCHAIN_CAPABILITIES_RU.md` | L1 capabilities: NFT, sidechains, multi-signature |
-| `docs/CHECKPOINT_V3_ACTIVATION_RU.md` | Checkpoint v3 (registry metadata) activation plan — frozen until a coordinated network upgrade |
-| `docs/checker-screenshot.png` | Web checker screenshot |
-| `docs/finance-screenshot.png` | Finance contour panel screenshot (escrow / installments / bonuses, ledger) |
-| `schemas/` | Metadata schemas (`com.geocoin.parts.unit/v1`, custody/v1, canonical CBOR) |
-| `libs/merkle/` | Shared Merkle module: streaming reduction, canonical pairing, proofs, tests |
-| `services/provisioning/` | Streaming batch generator: unit_id + claim_code (Base58), batch_root |
-| `services/backend/` | Verification backend: check/scan/redeem/custody API, risk engine, L1 anchoring, built-in web checker |
-| `services/finance/` | Finance contour (demo-MVP): escrow DvP, sell-through installments, retro-bonuses, ledger, factory panel, settlement reports |
-| `services/labelgen/` | Print profile: PDF/SVG labels (public QR + scratch zone), print manifest |
-| `tools/falcon-signer/` | C++ Falcon-512 signer for L1 transactions (links to GeoCoin static libs) |
-| `tools/batch-studio/` | PySide6 GUI for a print run: wraps provision + labelgen, uploads a batch without secrets |
-| `scripts/` | Node bootstrap, mainnet client, demo cycles, label printing |
-| `config/` | Activation manifests for isolated networks |
-| `web-checker/` | PWA checker plan/README (the shipping checker is embedded in the backend via `go:embed`) |
+| `Cargo.toml` | Unified Rust Cargo workspace (10 crates, 100% pure Rust, strict lints, `unsafe_code = "forbid"`) |
+| `crates/merkle/` | Streaming Merkle tree, 32-byte canonical pairing, inclusion proofs |
+| `crates/core/` | Shared crypto helpers, exact `Money(i64)`, WGS84 risk engine, DTOs, CSV/path/atomic-IO security helpers |
+| `crates/provisioning/` | Streaming batch generator (`provision`): `batch.json`, `units.csv`, private `0600` `secrets.tsv` |
+| `crates/labelgen/` | Vector PDF/SVG label generator (`labelgen`), brand profiles (`geocoin`, `cantabria`), sanitized `print-manifest.csv` |
+| `crates/qr-studio/` | Branded stylized SVG QR generator (`qr-studio`) |
+| `crates/batch-studio/` | Print-run CLI & local web studio (`batch-studio` on `127.0.0.1:8095`): generate → labels → hash-only stage → SSH key-only deploy → zero-overwrite `shred` |
+| `crates/backend/` | Accounting & verification backend (`backend`, SQLite WAL + embedded web checker) |
+| `crates/finance/` | Financial contour (`finance`, SQLite WAL ACID double-entry ledger + embedded panel) |
+| `crates/parts-ops/` | Zero-dependency Rust ops/scripting helper (`parts-ops`: JSON, CSPRNG tokens, RPC, bundled SQLite) |
+| `crates/falcon-signer/` | Pure-Rust PQClean Falcon-512 CLEAN offline signer (`falcon-signer`: `--key-stdin`/`--key-fd`, `zeroize`, `PR_SET_DUMPABLE=0`, GeoCoin L1 tx codec) |
+| `scripts/` | Isolated node bootstrap, mainnet client, E2E demo scripts, label print script (pure bash + `parts-ops`, no Python/jq) |
+| `config/` | Activation manifests for isolated networks (`testing-loadnet`, `testing-testnet`) |
+| `schemas/` | `com.geocoin.parts.unit/v1` and custody schemas |
+| `docs/` | Architecture, MVP plans, financial contour spec, Checkpoint v3 activation runbook, screenshots |
 
-## Quick start
+### Build, Test & Quick Start
+
+Requires Rust 1.85+ (tested on `rustc 1.95.0`, edition 2024). SQLite is compiled
+from bundled source (`rusqlite` `bundled` feature) — no external DB setup needed.
 
 ```bash
-# Go 1.23: ~/.local/go/bin
-bash scripts/bootstrap-node.sh        # degree-load node + wallet + falcon-signer
-bash scripts/demo-node-cycle.sh 1000  # full cycle on a real isolated node:
-#   batch generation → accounting sidechain genesis → LOCK_DEPOSIT →
-#   REGISTER_ACCOUNTING_SIDECHAIN → batch_root checkpoint → custody
-#   "Factory → Minsk dealer" → scans (Minsk/Borisov/Almaty) →
-#   redemption → checkpoint → clone verification
-bash scripts/demo-cycle.sh 1000       # same on the mock chain, no node needed
-bash scripts/demo-print.sh            # label print run (PDF/SVG) from a batch
-bash scripts/demo-finance-cycle.sh    # accounting + finance contours:
-#   200-unit lot → escrow / installment / bonus → acceptance → sales →
-#   grey export → settlement reports (JSON + CSV)
+# Build & verify the entire workspace
+cargo test --workspace
+cargo clippy --workspace --all-targets -- -D warnings
+cargo build --release --workspace
+
+# End-to-end demos (all write to demo-out/ and clean up background processes)
+bash scripts/demo-cycle.sh 1000                          # provision + backend + geo-risk + redeem
+bash scripts/demo-print.sh demo-out/cycle/batch-0001 12 cantabria  # vector PDF/SVG labels + manifest
+bash scripts/demo-finance-cycle.sh                       # backend + finance: escrow / installment / bonus / grey export
+bash scripts/demo-finance-cycle.sh --keep-running        # keep UIs open on 127.0.0.1:{8087,8091}
+
+# Print-run studio (CLI & local loopback web UI)
+cargo run --release -p geocoin-parts-batch-studio -- serve
+cargo run --release -p geocoin-parts-batch-studio -- shred --batch-dir <dir> --labels-dir <dir>
+
+# Isolated GeoCoin dev-net (requires sibling ../GeoCoin checkout)
+bash scripts/bootstrap-node.sh
+bash scripts/demo-node-cycle.sh 1000
 ```
 
-Other scripts: `scripts/build-proposal.py` rebuilds the client document
-(PDF + DOCX) from the Markdown source in `docs/`; `scripts/run-local-node.sh [load|test]` starts an isolated
-node, `scripts/mainnet-client.sh {start|status|address|balance|stop}` runs a
-mainnet client node.
+### Web Panels & Security Defaults
 
-### Web panels
-
-- Checker: `http://127.0.0.1:8087/` — product verification, product journey
-  (Factory → dealer), verdicts (genuine / grey import / critical anomaly /
-  already redeemed), scratch-code redemption panel, batch page
-  `/batch/{id}`. The "Demo scan" button appears only when the backend is
-  started with `-demo-scan` (demo stands). The checker is multilingual
-  (RU / EN / DE / ES / ZH), same switcher as the GeoCoin website; the choice
-  is remembered in `localStorage`. `-brand <name>` re-skins the checker for a
-  client from `services/backend/internal/api/web/brands/<name>/` (shipped
-  profile: `cantabria` — Cantabria Labs palette, Cabin, Spanish by default).
-  State (unit index, redemptions, scans) lives in Pebble — `-db <dir>`,
-  default `<batches>/geocoin-db`; legacy `spent-state.json` and `scans.jsonl`
-  are imported once on first start. Scans are limited per unit and per
-  address (`-scan-limit-unit`, `-scan-limit-ip`); signed scanner tokens via
-  `-scan-key`.
-- Finance panel: `http://127.0.0.1:8091/` — KPIs, contracts (escrow /
-  installments / bonuses), tranche progress, ledger with hash chain and
-  checkpoints, settlement report downloads. `-demo` adds simulation buttons
-  for batch `DEMO-LOT-0001`. The panel is multilingual on the same five
-  locales and switcher as the checker (RU / EN / DE / ES / ZH, choice in
-  `localStorage` under `geocoin-locale`); ledger and tranche notes travel
-  as codes (`note_key` / `note_args`) so amounts, dates and reasons follow
-  the selected locale while the canonical Russian text stays in exports.
+- **Web Checker (`http://127.0.0.1:8087/`)**: product authenticity, custody
+  journey, risk verdicts, `#fragment` scratch-code redemption, `/batch/{id}`.
+  Multilingual (`RU / EN / DE / ES / ZH`), brandable with `--brand cantabria`.
+  - Loopback binding by default (`--addr 127.0.0.1:8087`).
+  - Admin/finance endpoints (`POST /api/custody/transfer`, `POST /api/anchor`,
+    `GET /api/batch/{id}/finance`) require `Authorization: Bearer <token>` via
+    `--admin-token-file` / `GEOCOIN_ADMIN_TOKEN` (or `--allow-insecure-dev-admin`
+    for isolated local stands).
+  - Scan & redeem protection: sliding-window limits (`--scan-limit-unit`,
+    `--scan-limit-ip`, `--redeem-limit-ip`), optional HMAC replay-protected
+    scanner tokens (`--scan-key-file`), trusted proxy CIDR allowlist
+    (`--trusted-proxies`).
+- **Finance Panel (`http://127.0.0.1:8091/`)**: KPIs, escrow / installment /
+  bonus contracts, double-entry hash-chained SQLite ledger, checkpoints,
+  settlement reports (JSON + CSV).
+  - Protected by `--admin-token-file` / `GEOCOIN_FINANCE_TOKEN` (use `--demo`
+    or `--allow-insecure-dev` on loopback for standalone local demo stands).
+    Non-loopback backend URLs with a Bearer token require HTTPS unless
+    `--allow-insecure-backend-http` is explicitly set.
 
 ![GeoCoin Parts web checker](docs/checker-screenshot.png)
 
 ![GeoCoin Parts finance contour panel — KPIs in EUR, contract balances and the ledger hash chain](docs/finance-screenshot.png)
 
-## Backend API (summary)
+### License
 
-| Method | Path | Description |
-| --- | --- | --- |
-| GET | `/api/unit/{id}` | status, scan counter, risk score, flags, custody path |
-| GET | `/api/unit-by-code/{code}` | resolve a unit by public code |
-| POST | `/api/scan` | record a scan `{unit_id, lat, lon, ts?, source?}`; rate limited per unit and per address (429 `SCAN_RATE_LIMITED`, `Retry-After`), `401 SCAN_TOKEN_REQUIRED` when `-scan-key` is set |
-| POST | `/api/redeem` | redemption `{unit_id, claim_code}` |
-| POST | `/api/custody/transfer` | batch transfer "Factory → Dealer" with a geofence |
-| POST | `/api/anchor` | anchor pending redemptions with an L1 checkpoint |
-| GET | `/api/batch/{id}` | batch summary |
-| GET | `/api/batch/{id}/finance` | finance contour source: redemption counters, custody, per-unit redemption list (see `docs/FINANCE_MVP_RU.md`) |
-| GET | `/api/unit/{id}/proof` | Merkle proof against `batch_root` |
-
-Web routes served by the same binary: `/u/{id}`, `/r/{code}`, `/batch/{id}`.
-
-Risk engine (a secondary layer on top of the hash core): geo-velocity
-900 km/h, counter of unique ~1 km cells in 24 h, dealer custody geofences
-(radius 150–300 km + ISO-3166 country): `custody_mismatch` (yellow, grey
-import) and `custody_critical` (red, combined with cloning signs → freeze
-recommendation).
-
-## Finance contour API (summary)
-
-`POST /api/finance/escrow`, `.../escrow/{id}/lock|release|cancel`,
-`POST /api/finance/installment`, `.../installment/{id}/pay`,
-`POST /api/finance/bonus`, `.../bonus/{id}/payout`,
-`POST /api/finance/checkpoint`, `GET /api/finance/state`,
-`GET /api/finance/contract/{id}`, `GET /api/finance/reports`,
-`GET /reports/{file}`. Demo-only: `POST /api/finance/demo/transfer`,
-`POST /api/finance/demo/redeem`. Full table, states and threats in
-`docs/FINANCE_MVP_RU.md`.
-
-Money is integer minor units (no float); tranche split always converges
-exactly to the contract sum. Ledger entries are chained with SHA-256
-(`h_i = SHA-256(h_{i-1} || canonical(entry_i))`) and checkpointed locally in
-the demo (production: `BATCH_SIDECHAIN_CHECKPOINT` with SCP2 proofs).
-
-## Client documents
-
-The pharma B2B proposal (both languages, business and technical editions),
-branded label and QR-card material, and pilot screenshots are client work and
-are kept outside this repository; this tree holds the implementation only.
-
-## Isolated node
-
-**Dev-nets are a development-time safety measure only.** The `load`
-(`degree-load`) network has its own P2P port 23030, RPC 23033 and data
-directory `./data/loadnet`; nothing ever connects to the mainnet `degree`
-during development. On deployment the backend attaches to a mainnet client
-node via RPC (same API). The node binary and static libraries are taken from
-the main repository (`GEOCOIN_REPO`, default `../GeoCoin` — a sibling checkout)
-read-only — GeoCoin itself is never modified: this is B2B software built
-*on top of* the chain, not a fork or a consensus participant.
-
-## Status
-
-The three accounting-contour stages of the MVP pilot are **closed**:
-
-1. **(a)** Anchoring to a real degree-load node: accounting sidechain
-   (genesis → LOCK_DEPOSIT → REGISTER), batch/redemption checkpoints with
-   SCA1 proofs, falcon-signed transactions.
-2. **(б)** Custody chain: dealer geofences, "Factory → Dealer" transfers,
-   custody_mismatch/custody_critical risk levels, custody events in the
-   state_root of L1 checkpoints.
-3. **(в)** Print profile: labelgen (vector PDF/SVG, public QR + scratch zone
-   with the install code), print manifest for the print run.
-
-On top of that, the **finance contour demo-MVP** (`services/finance`) is
-closed: escrow DvP, sell-through installments, geo retro-bonuses, double-entry
-ledger with checkpoints, factory panel and settlement reports, with tests.
-
-A public showcase is deployed on mainnet: the `parts-units` accounting
-sidechain is registered (`owner GEO1NVcbME…`), batch `batch-0001` is anchored,
-and the checker runs in production mode with anchoring enabled (server
-details and DNS TODOs live in the working memo, which is kept local and is
-not part of the repository).
-
-Target profile: **large manufacturers and brands of serialized products**
-(prototype scale: 1,000,000 units); the backend is operated by the
-manufacturer. Optional product-specific identifiers are hashed only with an
-off-chain salt. Next steps — the "Дальше" section of the working memo
-(print partner, Android wallet, freeze quorum, RocksDB, `/api/scan`
-protection) and the finance roadmap in `docs/FINANCE_MVP_RU.md`.
+Proprietary, all rights reserved — see [LICENSE](LICENSE). Third-party
+components retain their respective licenses (Rust crate dependencies; MIT for
+the PQClean Falcon-512 CLEAN reference tables/algorithms ported in `crates/falcon-signer`).
 
 ---
 
-## License
-
-Proprietary, all rights reserved — see [LICENSE](LICENSE). Use, copying and
-distribution require written permission from NoemaCrypt. Third-party
-components keep their own licenses (Go module dependencies, MIT for
-GeographicLib and liboqs).
-
 ## Русский
 
-> **⚠ Прототип (демо-приложение).** Репозиторий — рабочий прототип для будущих
-> бизнес-интеграций: референсная реализация конвейера выпуск → проверка →
-> погашение → custody в сети GeoCoin. Регистр намеренно не привязан к отрасли:
-> тот же реестр покрывает любые сериализованные товары (электроника, инструменты,
-> косметика, запчасти, коллекционные предметы, документы, фармупаковка).
-> Текущий B2B-профиль в клиентском документе — фармацевтическая дистрибуция.
+> **⚠ Прототип / референсная B2B-платформа.** Репозиторий содержит рабочую
+> реализацию конвейера выпуск → проверка → погашение → custody → расчёты
+> поверх сети GeoCoin. Архитектура универсальна для любых сериализованных
+> товаров (фармацевтика, косметика, автозапчасти, электроника, инструмент).
 
-**GeoCoin Parts — это B2B-прикладное ПО** (verification backend, генерация
-батчей, печать этикеток, финансовый контур), работающее **как клиент сети
-GeoCoin**: оно подключается к полному узлу GeoCoin по RPC, чтобы якорить
-состояние реестра (batch_root, погашения, custody-события) на-цепи. Это не
-часть консенсуса и не модификация софта ноды GeoCoin.
+**GeoCoin Parts** — это единый **Rust Cargo workspace** (`edition = 2024`,
+`unsafe_code = "forbid"`, встроенный ACID SQLite WAL), работающий как клиент
+полного узла GeoCoin по RPC для якорения корней партий, погашений и custody-событий
+в L1. Код ноды GeoCoin при этом не модифицируется.
 
-На этапе разработки backend подключается к **изолированным dev-сетям**
-(`degree-load`, `degree-test`) со своими каталогами данных — рабочий mainnet
-(`degree`) не затрагивается. При внедрении тот же код просто направляет RPC
-на клиентский узел mainnet.
+### Два контура
 
-## Два контура
-
-| Контур | Сервис | Что фиксирует |
+| Контур | Крейт / бинарник | Функции |
 | --- | --- | --- |
-| Учётный (Модуль 1) | `services/backend` | выпуск партий, сканы, одноразовое погашение, custody-переводы с геозонами, риск-флаги, чекпоинты в L1 |
-| Финансовый (Модуль 2) | `services/finance` | эскроу DvP, транши рассрочки по подтверждённому выбытию, ретро-бонусы, журнал двойной записи, settlement-отчёты |
+| Учётный (Модуль 1) | `crates/backend` (`backend`) | Загрузка партий, проверка упаковок, лимиты сканов и HMAC-токены сканера, одноразовое погашение, custody-геозоны, risk engine, якорение в L1, встроенный мультиязычный web-checker (`rust-embed`) |
+| Финансовый (Модуль 2) | `crates/finance` (`finance`) | Эскроу DvP, рассрочка с траншами по выбытию, ретро-бонусы с блокировкой серого экспорта, журнал двойной записи с хеш-цепочкой в SQLite WAL, settlement-отчёты (JSON + CSV), встроенная панель завода |
 
-Финансовый сервис читает учётный контур по REST
-(`GET /api/batch/{id}/finance`) и превращает товарные события в финансовые
-обязательства. Реальные платежи остаются вне контура: settlement-отчёт —
-основание для бухгалтерии/банка.
-
-## Модель
-
-Основа защиты — криптография, а не поведенческие сигналы:
-
-- **Секрет не покидает этикетку.** 128-битный код напечатан под скретч-слоем;
-  на-цепи только `claim_hash = SHA-256("geocoin:parts:claim:v1" || unit_id ||
-  code)`. Подделщик может скопировать публичный QR, но не узнает секрет, не
-  вскрыв подлинную упаковку, — а завод печатает каждый код ровно один раз.
-- **Одноразовое погашение («банкнота»).** Активация (первое погашение
-  подлинным владельцем) сжигает единицу:
-  код проверяется против `claim_hash` с Merkle-пруфом к `batch_root` и больше
-  никогда не используется. Клонированная этикетка «умирает» в момент, когда
-  владелец подлинника гасит свой код, — каждая следующая попытка погашения
-  получает 409 «код уже был погашен».
-- **Дополнительные аномалии** (risk engine): аномальная частота проверок и
-  сканы вне геозон custody — помогают рано заметить фермы клонов, но лишь
-  дополняют описанную хэш-основу.
-- Минт партии через `batch_root` (Merkle), чекпоинты батчей/погашений/
-  custody-событий якорятся в L1 через учётный сайдчейн.
-
-## Содержание
+### Структура репозитория
 
 | Путь | Назначение |
 | --- | --- |
-| `docs/PARTS_REGISTRY_MVP_RU.md` | План MVP: модель, компоненты, фазы, угрозы |
-| `docs/FINANCE_MVP_RU.md` | Финансовый контур MVP: сценарии, API, угрозы, путь в прод |
-| `docs/B2B_FOUNDATION_RU.md` | Контракт B2B-продуктов с L1 (policy, metadata hash, scope) |
-| `docs/BLOCKCHAIN_CAPABILITIES_RU.md` | Возможности L1: NFT, сайдчейны, мультиподписи |
-| `docs/CHECKPOINT_V3_ACTIVATION_RU.md` | План включения чекпоинтов v3 (metadata реестра) — заморожен до координированного обновления сети |
-| `docs/checker-screenshot.png` | Скриншот web-checker |
-| `docs/finance-screenshot.png` | Скриншот панели финансового контура (эскроу / рассрочки / бонусы, журнал) |
-| `schemas/` | Схемы метаданных (`com.geocoin.parts.unit/v1`, custody/v1, canonical CBOR) |
-| `libs/merkle/` | Общий Merkle-модуль: потоковая редукция, canonical-паринг, пруфы, тесты |
-| `services/provisioning/` | Потоковый генератор батчей: unit_id + claim_code (Base58), batch_root |
-| `services/backend/` | Verification backend: API проверки/сканов/погашения/custody, risk engine, якорение в L1, встроенный web-checker |
-| `services/finance/` | Финансовый контур (демо-MVP): эскроу DvP, рассрочка с траншами, ретро-бонусы, журнал двойной записи, панель завода, settlement-отчёты — [docs/FINANCE_MVP_RU.md](docs/FINANCE_MVP_RU.md) |
-| `services/labelgen/` | Тиражный профиль печати: этикетки PDF/SVG (открытый QR + скретч-зона), print-manifest |
-| `tools/falcon-signer/` | C++ подпись Falcon-512 для транзакций L1 (линкуется к стат. библиотекам GeoCoin) |
-| `tools/batch-studio/` | GUI выпуска тиража (PySide6): обёртка над provision + labelgen, выгрузка партии на сервер без секретов |
-| `scripts/` | Bootstrap ноды, mainnet-клиент, демо-циклы, печать этикеток |
-| `config/` | Activation-манифесты изолированных сетей |
-| `web-checker/` | План/README PWA-чекера (рабочий чекер вшит в backend через `go:embed`) |
+| `Cargo.toml` | Единый Rust workspace (10 крейтов, 100% чистый Rust, строгие clippy-линты, `unsafe_code = "forbid"`) |
+| `crates/merkle/` | Потоковый Меркл (32-байтовый канонический парер, защита от duplicate-leaf, пруфы) |
+| `crates/core/` | Общая криптография, точные деньги `Money(i64)`, WGS84 risk engine, DTO, санитайзеры CSV/путей |
+| `crates/provisioning/` | Потоковый генератор партий (`provision`): `batch.json`, `units.csv`, приватный `0600` `secrets.tsv` |
+| `crates/labelgen/` | Векторный генератор PDF/SVG-этикеток (`labelgen`), профили брендов (`geocoin`, `cantabria`), `print-manifest.csv` |
+| `crates/qr-studio/` | Генератор брендированных SVG-QR (`qr-studio`) |
+| `crates/batch-studio/` | CLI и локальный веб-интерфейс выпуска тиража (`batch-studio`, `127.0.0.1:8095`): генерация → этикетки → hash-only staging → SSH-деплой по ключам → зануляющий шредер `shred` |
+| `crates/backend/` | Учётный backend (`backend`, SQLite WAL + встроенный web-checker) |
+| `crates/finance/` | Финансовый контур (`finance`, SQLite WAL + встроенная панель) |
+| `crates/parts-ops/` | Rust-утилита для операционных и демо-скриптов (`parts-ops`: JSON, CSPRNG-токены, RPC, встроенный SQLite) |
+| `crates/falcon-signer/` | Офлайн-подписант Falcon-512 на чистом Rust (`falcon-signer`: PQClean CLEAN, `--key-stdin`/`--key-fd`, `zeroize`, `PR_SET_DUMPABLE=0`, кодек транзакций GeoCoin L1) |
+| `scripts/` | Bootstrap изолированной ноды, mainnet-клиент, E2E-демо, печать этикеток (чистый bash + `parts-ops`, без Python/jq) |
+| `config/`, `schemas/`, `docs/` | Манифесты тестовых сетей, схемы данных, документация MVP и план активации Checkpoint v3 |
 
-## Быстрый старт
+### Сборка и быстрый старт
+
+Требуется Rust 1.85+ (проверено на `rustc 1.95.0`). SQLite компилируется
+встроенно (`rusqlite` с фичей `bundled`).
 
 ```bash
-# Go 1.23: ~/.local/go/bin
-bash scripts/bootstrap-node.sh        # нода degree-load + кошелёк + falcon-signer
-bash scripts/demo-node-cycle.sh 1000  # полный цикл на реальной изолированной ноде:
-#   генерация батча → genesis учётного сайдчейна → LOCK_DEPOSIT →
-#   REGISTER_ACCOUNTING_SIDECHAIN → чекпоинт batch_root → custody
-#   «Завод → Дилер Минск» → сканы (Минск/Борисов/Алматы) →
-#   погашение → чекпоинт → проверка клонов
-bash scripts/demo-cycle.sh 1000       # то же на mock-цепи, без ноды
-bash scripts/demo-print.sh            # тираж этикеток (PDF/SVG) из батча
-bash scripts/demo-finance-cycle.sh    # учётный + финансовый контуры:
-#   партия 200 упаковок → эскроу / рассрочка / бонусы → приёмка → продажи →
-#   серый экспорт → settlement-отчёты (JSON + CSV)
+# Сборка и проверка всего workspace
+cargo test --workspace
+cargo clippy --workspace --all-targets -- -D warnings
+cargo build --release --workspace
+
+# Сквозные демо-сценарии (пишут в demo-out/ и чисто останавливают процессы)
+bash scripts/demo-cycle.sh 1000
+bash scripts/demo-print.sh demo-out/cycle/batch-0001 12 cantabria
+bash scripts/demo-finance-cycle.sh
+bash scripts/demo-finance-cycle.sh --keep-running   # оставить панели на 127.0.0.1:{8087,8091}
+
+# Студия выпуска тиражей (веб-UI на 127.0.0.1:8095 + CLI)
+cargo run --release -p geocoin-parts-batch-studio -- serve
+cargo run --release -p geocoin-parts-batch-studio -- shred --batch-dir <dir> --labels-dir <dir>
+
+# Изолированная dev-нода GeoCoin (требует соседний чекаут ../GeoCoin)
+bash scripts/bootstrap-node.sh
+bash scripts/demo-node-cycle.sh 1000
 ```
 
-Остальные скрипты: `scripts/run-local-node.sh [load|test]` — изолированная
-нода, `scripts/mainnet-client.sh {start|status|address|balance|stop}` —
-mainnet-клиент (синхронизация без майнинга).
+### Основные API-эндпоинты
 
-### Веб-панели
+- **Backend (`127.0.0.1:8087`)**: `GET /healthz`, `GET /api/unit/{id}`,
+  `GET /api/unit/{id}/proof`, `GET /api/unit-by-code/{code}`,
+  `POST /api/scan`, `POST /api/redeem`, `GET /api/batch/{id}`,
+  `GET /api/batch/{id}/finance` *(Bearer)*, `POST /api/custody/transfer` *(Bearer)*,
+  `POST /api/anchor` *(Bearer)*.
+  Веб-маршруты: `/`, `/u/{id}`, `/r#u=<unit>&c=<code>`, `/batch/{id}`.
+- **Finance (`127.0.0.1:8091`)**: `GET /healthz`, `GET /api/finance/state`,
+  `GET /api/finance/contract/{id}`, `POST /api/finance/escrow`,
+  `POST /api/finance/escrow/{id}/lock|release|cancel`,
+  `POST /api/finance/installment`, `POST /api/finance/installment/{id}/pay`,
+  `POST /api/finance/bonus`, `POST /api/finance/bonus/{id}/payout|close`,
+  `POST /api/finance/checkpoint`, `GET /api/finance/reports`, `GET /reports/{file}`.
+  Подробности — в [docs/FINANCE_MVP_RU.md](docs/FINANCE_MVP_RU.md).
 
-- Чекер: `http://127.0.0.1:8087/` — проверка товара, путь товара
-  (Завод → дилер), вердикты (оригинал / серый импорт / критическая аномалия /
-  уже погашена), панель погашения кодом под скретчем, страница партии
-  `/batch/{id}`. Кнопка «Демо-скан» появляется только при запуске backend с
-  `-demo-scan` (стенды). Флаг `-brand <имя>` переодевает чекер под клиента
-  профилем из `services/backend/internal/api/web/brands/<имя>/` (вшит профиль
-  `cantabria` — палитра Cantabria Labs, Cabin, испанский по умолчанию).
-  Состояние (индекс единиц, погашения, сканы) лежит в Pebble — `-db <каталог>`,
-  по умолчанию `<batches>/geocoin-db`; старые `spent-state.json` и
-  `scans.jsonl` переносятся один раз при первом старте. Сканы ограничены
-  окном на упаковку и адрес (`-scan-limit-unit`, `-scan-limit-ip`), подпись
-  сканера включается флагом `-scan-key`.
-- Панель финансового контура: `http://127.0.0.1:8091/` — KPI, договоры
-  (эскроу / рассрочки / бонусы), прогресс траншей, журнал с хеш-цепочкой и
-  чекпоинтами, скачивание settlement-отчётов. `-demo` добавляет кнопки
-  симуляции для партии `DEMO-LOT-0001`.
+### Лицензия
 
-## API backend (кратко)
-
-| Метод | Путь | Описание |
-| --- | --- | --- |
-| GET | `/api/unit/{id}` | статус, счётчик сканов, risk score, флаги, custody-путь |
-| GET | `/api/unit-by-code/{code}` | найти единицу по публичному коду |
-| POST | `/api/scan` | фиксация скана `{unit_id, lat, lon, ts?, source?}`; лимиты по упаковке и адресу (429 `SCAN_RATE_LIMITED`, `Retry-After`), `401 SCAN_TOKEN_REQUIRED` при включённом `-scan-key` |
-| POST | `/api/redeem` | погашение `{unit_id, claim_code}` |
-| POST | `/api/custody/transfer` | передача партии «Завод → Дилер» с геозоной |
-| POST | `/api/anchor` | якорение очереди погашений чекпоинтом L1 |
-| GET | `/api/batch/{id}` | сводка по партии |
-| GET | `/api/batch/{id}/finance` | источник для финансового контура: счётчики погашений, custody, список погашений (см. `docs/FINANCE_MVP_RU.md`) |
-| GET | `/api/unit/{id}/proof` | Merkle-пруф против `batch_root` |
-
-Веб-страницы того же бинарника: `/u/{id}`, `/r/{code}`, `/batch/{id}`.
-
-Risk engine (дополнительный слой поверх хэш-основы): гео-скор 900 км/ч,
-счётчик уникальных ячеек ~1 км за 24 ч, custody-геозоны дилеров (радиус
-150–300 км + ISO-3166): `custody_mismatch` (жёлтый, серый импорт) и
-`custody_critical` (красный, совмещён с признаками клонирования →
-рекомендация freeze).
-
-## API финансового контура (кратко)
-
-`POST /api/finance/escrow`, `.../escrow/{id}/lock|release|cancel`,
-`POST /api/finance/installment`, `.../installment/{id}/pay`,
-`POST /api/finance/bonus`, `.../bonus/{id}/payout`,
-`POST /api/finance/checkpoint`, `GET /api/finance/state`,
-`GET /api/finance/contract/{id}`, `GET /api/finance/reports`,
-`GET /reports/{file}`. Только для демо: `POST /api/finance/demo/transfer`,
-`POST /api/finance/demo/redeem`. Полная таблица, статусные машины и угрозы —
-в `docs/FINANCE_MVP_RU.md`.
-
-Деньги — целочисленные минорные единицы (float запрещён); распределение
-траншей всегда сходится точно в сумму договора. Проводки связаны хеш-цепочкой
-(`h_i = SHA-256(h_{i-1} || canonical(entry_i))`); в демо чекпоинты локальные,
-в проде — `BATCH_SIDECHAIN_CHECKPOINT` с SCP2-доказательствами.
-
-## Клиентские документы
-
-Фарма-предложение (деловая и техническая редакции на двух языках),
-брендовые этикетки и QR-карточки, скриншоты пилота — клиентские материалы и
-в репозитории не публикуются; здесь остаётся только реализация.
-
-## Изолированная нода
-
-**Изолированные сети — только мера безопасности разработки.** Сеть `load`
-(`degree-load`) имеет собственные P2P-порт 23030, RPC 23033 и каталог данных
-`./data/loadnet`; в процессе разработки ничего не подключается к mainnet
-`degree`. При внедрении backend подключается к клиентскому узлу mainnet по
-RPC (тот же API). Бинарник ноды и статические библиотеки берутся из основного
-репозитория (`GEOCOIN_REPO`, по умолчанию `../GeoCoin` — соседний чекаут) только
-на чтение — GeoCoin не модифицируется: это B2B-ПО *поверх* цепи, не форк и
-не участник консенсуса.
-
-## Статус
-
-Три этапа учётного контура MVP **закрыты**:
-
-1. **(a)** Якорение в реальную ноду degree-load: учётный сайдчейн
-   (genesis → LOCK_DEPOSIT → REGISTER), чекпоинты батчей/погашений с
-   SCA1-доказательствами, falcon-подпись транзакций.
-2. **(б)** Custody-цепочка: геозоны дилеров, переходы «Завод → Дилер»,
-   риск-уровни custody_mismatch/custody_critical, custody-события в
-   state_root чекпоинтов L1.
-3. **(в)** Тиражный профиль печати: labelgen (векторный PDF/SVG, открытый QR
-   + скретч-зона с кодом установки), print-manifest для сверки тиража.
-
-Поверх этого закрыт **демо-MVP финансового контура** (`services/finance`):
-эскроу DvP, рассрочка с траншами по выбытию, гео-ретро-бонусы, журнал двойной
-записи с чекпоинтами, панель завода и settlement-отчёты, с тестами.
-
-Публичная витрина развёрнута в mainnet: учётный сайдчейн `parts-units`
-зарегистрирован (owner `GEO1NVcbME…`), партия `batch-0001` заякорена, чекер
-работает в прод-режиме с включённым якорением (детали сервера и TODO по DNS —
-в рабочем мемо, он хранится локально и в репозиторий не входит).
-
-Целевой профиль: **крупные производители и бренды сериализованных товаров**
-(масштаб прототипа: 1 000 000 единиц); backend эксплуатирует производитель.
-Опциональные отраслевые идентификаторы (серийный номер, номер агрегата) -
-только хеш с off-chain солью. Следующие шаги — раздел «Дальше» в рабочем мемо
-(типография, Android-кошелёк, freeze-кворум, RocksDB, защита `/api/scan`) и
-дорожная карта финансового контура в `docs/FINANCE_MVP_RU.md`.
-
-## Лицензия
-
-Проприетарная, все права сохранены — см. [LICENSE](LICENSE). Использование,
-копирование и распространение — только с письменного разрешения NoemaCrypt.
-Сторонние компоненты остаются на своих лицензиях (зависимости Go, MIT для
+Проприетарная, все права сохранены — см. [LICENSE](LICENSE). Сторонние
+компоненты сохраняют собственные лицензии (зависимости Rust, MIT для
 GeographicLib и liboqs).

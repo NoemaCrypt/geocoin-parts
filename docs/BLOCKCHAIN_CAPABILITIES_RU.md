@@ -1,6 +1,6 @@
 # GeoCoin: Возможности Блокчейна (L1, Кадастр, Сайдчейны)
 
-> English version: [BLOCKCHAIN_CAPABILITIES.md](BLOCKCHAIN_CAPABILITIES.md)
+> Копия обзора L1 из основного репозитория GeoCoin (English version: `docs/BLOCKCHAIN_CAPABILITIES.md` в репозитории `GeoCoin`).
 
 ## 1. Что это за сеть
 

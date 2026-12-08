@@ -1,63 +1,64 @@
-# Local chain data — never commit
-data/
-logs/
+# Rust build artifacts
+/target/
+**/*.rs.bk
 
-# Secrets and provisioning output (claim codes!)
+# Secrets, provisioning outputs, and print-run artifacts (claim codes!)
+provisioning-out/
+demo-out/
+fin-demo/
+secrets/
+secrets.tsv
+print-manifest.csv
+labels.pdf
+sheet-*.svg
+preview.html
+**/server-upload/
+
+# Node data, wallets, private keys, RPC passwords, local configs
+data/
+*-key
+*-pass
+*-token
+*.token
 *.key
 *.pem
-secrets/
-provisioning-out/
-# Рабочий мемо проекта — только локально, история в git + README
-PROGRESS_MEMO.md
+*.p12
+*.wallet
+wallet.dat
+ssh.json
+.env
+.env.*
 
-# Презентационные тиражи: этикетки и скретч-коды (секреты) — не в git
-/presentation/
+# Databases, runtime logs, PID files, temporary state
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+*.sqlite3
+*.db
+*.jsonl
+*.log
+*.pid
+spent-state.json
+custody-state.json
+seal-state.json
+anchor-state.json
 
-# Build artifacts
-node_modules/
-dist/
-build/
-target/
-__pycache__/
-.venv/
-
-# OS / editor
+# OS / IDE artifacts
 .DS_Store
-Thumbs.db
 *.swp
-.idea/
-.vscode/
+*.swo
+*~
 
-# Go binaries (корневые, не каталоги)
-/provision
-/backend
-services/provisioning/cmd/provision/provision
-
-# Node RPC passwords and dev keys (isolated network only)
-data/rpc-admin-pass
-data/rpc-miner-pass
-data/wallet-pass
-data/node-key
-
-# Signer binary
-tools/falcon-signer/falcon-signer
-
-# batch-studio GUI binaries (rebuild via go build, see PROGRESS_MEMO)
-tools/batch-studio/bin/
-
-# Finance contour demo run state (contains provisioning secrets!)
-fin-demo/
-bin-demo/
-services/finance/bin/
-
-# qr-studio binary (go build in tools/qr-studio)
-/tools/qr-studio/qr-studio
-/services/provisioning/provision
-
-# client documents and pilot material stay local, never public
-/docs/GeoCoin-B2B-pharma-proposal-*
-/docs/GeoCoin-Parts-*.pdf
+# Client proposals and pilot materials stay local
+/presentation/
 /docs/cantabria-labels/
 /docs/cantabria-qr/
-/docs/proposal/
 /docs/proposal-figures/
+docs/proposal/
+docs/*proposal*.md
+docs/*proposal*.pdf
+docs/*proposal*.docx
+docs/*predlozhenie*.pdf
+docs/*propuesta*.pdf
+docs/WORKING_MEMO*.md
+PROGRESS_MEMO.md

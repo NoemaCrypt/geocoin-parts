@@ -1,85 +1,92 @@
 #!/usr/bin/env bash
-# Демо полного цикла Фазы 0:
-#   генерация тестового батча (1000 единиц) → mock-цепь →
-#   скан (Минск) → гео-аномалия (Алматы, 2 ч) → погашение по claim_code +
-#   Merkle-пруфу → попытка клона отклоняется → «красный экран».
-#
-# Использование: bash scripts/demo-cycle.sh [1000]
+# Демо полного цикла (без L1-ноды): provision -> backend (SQLite WAL) ->
+# скан (Минск) -> гео-аномалия (Алматы, 2 ч) -> погашение -> клон 409 -> Merkle-пруф.
+# Использование: bash scripts/demo-cycle.sh [100]
 set -euo pipefail
+umask 077
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-N="${1:-1000}"
-export PATH="$HOME/.local/go/bin:$PATH"
+N="${1:-100}"
+[[ "$N" =~ ^[0-9]+$ && "$N" -ge 3 ]] || { echo "N должно быть целым >= 3" >&2; exit 1; }
+
 API="http://127.0.0.1:8087"
+OUT="$ROOT/demo-out/cycle"
+TMP_DIR="$(mktemp -d)"
+BACK_PID=""
+cleanup() {
+  if [[ -n "$BACK_PID" ]] && kill -0 "$BACK_PID" 2>/dev/null; then
+    kill "$BACK_PID" 2>/dev/null || true
+    wait "$BACK_PID" 2>/dev/null || true
+  fi
+  rm -rf "$TMP_DIR"
+}
+trap cleanup EXIT
 
 cd "$ROOT"
+echo "== Сборка Rust workspace (provision, backend, parts-ops) =="
+cargo build --release -p geocoin-parts-provisioning -p geocoin-parts-backend -p geocoin-parts-ops
+OPS_BIN="$ROOT/target/release/parts-ops"
 
-# 1. Генерация тестового батча (если ещё нет)
-BATCH_DIR="$ROOT/provisioning-out/batch-0001"
-if [[ ! -f "$BATCH_DIR/batch.json" ]]; then
-  echo "== Генерация тестового батча ($N единиц) =="
-  (cd services/provisioning && go run ./cmd/provision -n "$N" -out "$BATCH_DIR" -label "PORSCHE-977-PILOT")
-fi
+rm -rf "$OUT"
+mkdir -p -m 700 "$OUT"
+BATCH_DIR="$OUT/batch-0001"
 
-# 2. Сборка и запуск backend
-echo "== Сборка backend =="
-(cd services/backend && go build -o "$ROOT/provisioning-out/backend" ./cmd/backend)
+echo "== Генерация тестового батча ($N единиц) =="
+"$ROOT/target/release/provision" -n "$N" --out "$BATCH_DIR" --label "PILOT-DEMO-0001" --item "Demo Serialized Part"
 
-echo "== Запуск verification backend (mock-цепь) =="
-rm -f "$ROOT/provisioning-out/scans.jsonl"  # чистый лог сканов для воспроизводимости демо"
-"$ROOT/provisioning-out/backend" \
-  -batches "$ROOT/provisioning-out" \
-  -log "$ROOT/provisioning-out/scans.jsonl" \
-  -addr 127.0.0.1:8087 >"$ROOT/provisioning-out/backend.log" 2>&1 &
+echo "== Запуск verification backend (SQLite WAL, demo-scan) =="
+"$ROOT/target/release/backend" \
+  --batches "$OUT" \
+  --db "$OUT/backend.sqlite" \
+  --addr 127.0.0.1:8087 \
+  --demo-scan \
+  --allow-insecure-dev-admin \
+  >"$OUT/backend.log" 2>&1 &
 BACK_PID=$!
-trap 'kill $BACK_PID 2>/dev/null || true' EXIT
-for i in $(seq 1 20); do curl -sf "$API/api/unit/$(head -c 64 /dev/zero | tr '\0' 'a')" >/dev/null 2>&1 && break || sleep 0.2; done
 
-# 3. Первая единица из батча (unit + секрет — как на этикетке)
-UNIT=$(sed -n '2p' "$BATCH_DIR/secrets.tsv" | cut -f1)
-CODE=$(sed -n '2p' "$BATCH_DIR/secrets.tsv" | cut -f2)
-JQ() { python3 -c "import sys,json;d=json.load(sys.stdin);print(d$1)"; }
+ready=0
+for _ in $(seq 1 40); do
+  kill -0 "$BACK_PID" 2>/dev/null || { echo "backend завершился раньше старта, см. $OUT/backend.log" >&2; exit 1; }
+  if curl -sf "$API/healthz" >/dev/null 2>&1; then ready=1; break; fi
+  sleep 0.2
+done
+[[ "$ready" -eq 1 ]] || { echo "backend не запустился, см. $OUT/backend.log" >&2; exit 1; }
 
-echo
-echo "== Тестовая единица =="
-echo "  unit_id:    $UNIT"
-echo "  claim_code: $CODE"
+UNIT="$(sed -n '1p' "$BATCH_DIR/secrets.tsv" | cut -f1)"
+CODE="$(sed -n '1p' "$BATCH_DIR/secrets.tsv" | cut -f2)"
+jget() { "$OPS_BIN" json-get "$1" --default ""; }
 
-echo
-echo "== Шаг 1: скан в Минске (публичный QR, до покупки) =="
-curl -s "$API/api/scan" -H 'Content-Type: application/json' \
-  -d "{\"unit_id\":\"$UNIT\",\"lat\":53.9,\"lon\":27.56,\"ts\":$(( $(date +%s) - 7200 ))}" \
-  | JQ '["message"]'
+echo "== Тестовая единица: $UNIT =="
+TS_PAST=$(( $(date +%s) - 7200 ))
 
-echo
-echo "== Шаг 2: клонированная этикетка отсканирована в Алматы через 2 ч =="
-curl -s "$API/api/scan" -H 'Content-Type: application/json' \
-  -d "{\"unit_id\":\"$UNIT\",\"lat\":43.24,\"lon\":76.92}" | tee /tmp/geo.json | JQ '["message"]'
-echo "  risk_score: $(cat /tmp/geo.json | JQ '["risk_score"]'), flags: $(cat /tmp/geo.json | JQ '["flags"]')"
+echo "== Шаг 1: скан в Минске =="
+curl -sf "$API/api/scan" -H 'Content-Type: application/json' \
+  -d "{\"unit_id\":\"$UNIT\",\"lat\":53.9,\"lon\":27.56,\"ts\":$TS_PAST}" | jget message
 
-echo
-echo "== Шаг 3: покупатель проверяет до покупки — видит предупреждение =="
-curl -s "$API/api/unit/$UNIT" | JQ '["message"]'
+echo "== Шаг 2: клон в Алматы через 2 ч =="
+curl -sf "$API/api/scan" -H 'Content-Type: application/json' \
+  -d "{\"unit_id\":\"$UNIT\",\"lat\":43.24,\"lon\":76.92}" > "$TMP_DIR/geo.json"
+echo "  message:    $(jget message < "$TMP_DIR/geo.json")"
+echo "  risk_score: $(jget risk_score < "$TMP_DIR/geo.json"), flags: $(jget flags < "$TMP_DIR/geo.json")"
 
-echo
-echo "== Шаг 4: мастер вскрывает упаковку и погашает деталь =="
-curl -s "$API/api/redeem" -H 'Content-Type: application/json' \
-  -d "{\"unit_id\":\"$UNIT\",\"claim_code\":\"$CODE\"}" \
-  | JQ '["message"]'
+echo "== Шаг 2b: публичная проверка GET /api/unit/$UNIT до покупки =="
+curl -sf "$API/api/unit/$UNIT" | jget message
 
-echo
-echo "== Шаг 5: 99 клонов при сканировании видят красный экран =="
-curl -s -o /tmp/clone.json -w "  HTTP %{http_code}\n" "$API/api/redeem" -H 'Content-Type: application/json' \
-  -d "{\"unit_id\":\"$UNIT\",\"claim_code\":\"$CODE\"}"
-cat /tmp/clone.json | JQ '["message"]'
-curl -s "$API/api/unit/$UNIT" | JQ '["message"]'
+echo "== Шаг 3: погашение подлинным владельцем =="
+curl -sf "$API/api/redeem" -H 'Content-Type: application/json' \
+  --data-binary @- <<<"{\"unit_id\":\"$UNIT\",\"claim_code\":\"$CODE\"}" | jget message
 
-echo
-echo "== Шаг 6: Merkle-прут единицы против batch_root =="
-PROOF=$(curl -s "$API/api/unit/$UNIT/proof")
-echo "$PROOF" | python3 -c "import sys,json;d=json.load(sys.stdin);print('  batch_root:',d['batch_root']);print('  прут:',len(d['proof']),'узлов')"
+echo "== Шаг 4: повторное погашение клона -> HTTP 409 =="
+HTTP_CODE="$(curl -s -o "$TMP_DIR/clone.json" -w '%{http_code}' "$API/api/redeem" \
+  -H 'Content-Type: application/json' \
+  --data-binary @- <<<"{\"unit_id\":\"$UNIT\",\"claim_code\":\"$CODE\"}")"
+echo "  HTTP $HTTP_CODE: $(jget message < "$TMP_DIR/clone.json")"
+[[ "$HTTP_CODE" == "409" ]] || { echo "ожидался HTTP 409, получен $HTTP_CODE" >&2; exit 1; }
 
-echo
-echo "Демо завершено. Для web-интерфейса запустите:"
-echo "  $ROOT/provisioning-out/backend -batches $ROOT/provisioning-out -log $ROOT/provisioning-out/scans.jsonl -addr 127.0.0.1:8087"
-echo "  затем откройте http://127.0.0.1:8087/ и введите unit_id $UNIT"
+echo "== Шаг 4b: статус GET /api/unit/$UNIT после погашения =="
+curl -sf "$API/api/unit/$UNIT" | jget message
+
+echo "== Шаг 5: Merkle-пруф против batch_root =="
+curl -sf "$API/api/unit/$UNIT/proof" > "$TMP_DIR/proof.json"
+echo "  batch_root: $("$OPS_BIN" json-get batch_root --file "$TMP_DIR/proof.json")"
+echo "  proof len: $("$OPS_BIN" json-get proof --len --file "$TMP_DIR/proof.json")"

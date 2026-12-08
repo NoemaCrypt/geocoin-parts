@@ -1,0 +1,56 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  verify:
+    name: Rust lint, tests & E2E demos
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Check repository hygiene (no Python scripts, valid bash syntax)
+        run: |
+          test -z "$(find . -name '*.py' -not -path './.git/*' -not -path './target/*')"
+          ! grep -rn 'python' scripts/
+          bash -n scripts/*.sh
+
+      - name: Check formatting
+        run: cargo fmt --all --check
+
+      - name: Run Clippy (-D warnings)
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Run workspace unit & integration tests
+        run: cargo test --workspace
+
+      - name: Build release binaries
+        run: cargo build --release --workspace
+
+      - name: Run live E2E accounting & print cycle
+        run: |
+          bash scripts/demo-cycle.sh 50
+          bash scripts/demo-print.sh demo-out/cycle/batch-0001 12 cantabria
+          ./target/release/batch-studio stage --batch-dir demo-out/cycle/batch-0001
+          ./target/release/batch-studio shred --batch-dir demo-out/cycle/batch-0001 --labels-dir demo-out/labels-batch-0001
+          rm -rf demo-out
+
+      - name: Run live E2E finance contour cycle
+        run: |
+          bash scripts/demo-finance-cycle.sh
+          rm -rf demo-out

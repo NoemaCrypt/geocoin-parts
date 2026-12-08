@@ -4,7 +4,7 @@
   "profile": "test",
   "external_audit": {
     "required": false,
-    "signed_off": true
+    "signed_off": false
   },
   "features": {
     "standard_multisig": {

@@ -1,6 +1,6 @@
 # B2B Foundation v1
 
-> English version: [B2B_FOUNDATION.md](B2B_FOUNDATION.md)
+> Копия спецификации L1 из основного репозитория GeoCoin (English version: `docs/B2B_FOUNDATION.md` в репозитории `GeoCoin`).
 
 Этот документ фиксирует contract между будущими B2B-продуктами GeoCoin и L1.
 L1 хранит идентификаторы, неизменяемые хеши, статусы, корпоративные quorum-policy

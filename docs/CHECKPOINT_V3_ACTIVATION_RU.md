@@ -1,8 +1,8 @@
 # План включения чекпоинтов версии 3 (metadata реестра) — GeoCoin mainnet
 
 Статус: **ЗАМОРОЖЕНО до координированного обновления сети**
-Автор протокола: коммит ноды `e79f197` (GeoCoin), чекер `7bf183d`, эксплорер `8082630`.
-Дата: 2026-12-01
+Автор протокола: коммит ноды `e79f197` (GeoCoin), чекер `7bf183d` (перенесён в Rust `crates/backend`), эксплорер `8082630`.
+Дата: 2026-12-01 (актуализировано после миграции на Rust)
 
 ## 1. Что это
 
@@ -30,7 +30,7 @@ Payload сайдчейна кодируется **инлайн, без преф�
   (`malformed-node-message`, 1800 с);
 - если v3-транзакция попадает в блок — старые узлы отвергают блок → **форк**;
 - чекпоинт #16 (txid `1d850354…`) пришлось вычищать одновременным рестартом
-  всех 5 нод (v3 tx не был замайнен, высота сети 8133 сохранена, форка не было).
+  всех узлов (v3 tx не был замайнен, высота сети 8133 сохранена, форка не было).
 
 Вывод: включение v3 = координированное обновление **всей** сети
 (как релизы v0.1.2 → v0.1.3), а не одного сервера.
@@ -39,46 +39,55 @@ Payload сайдчейна кодируется **инлайн, без преф�
 
 | Компонент | Состояние |
 |---|---|
-| Нода (C++, `e79f197`) | v3-capable, развёрнута на всех 5 нодах; консенсус принимает v1 (легаси) и v3; тесты 68/68, 108/108 |
-| Чекер (`7bf183d` + предохранитель) | флаг `-anchor-metadata` **выключен**; одного флага недостаточно — см. §3.1, v3 уходит только после подтверждения нодой |
+| Нода (C++, `e79f197`) | v3-capable; консенсус принимает v1 (легаси) и v3 |
+| Чекер (`crates/backend`) | флаг `--anchor-metadata` **выключен** по умолчанию; одного флага недостаточно — см. §3.1, v3 уходит только после подтверждения нодой |
 | Эксплорер (`8082630`) | парсит metadata из v3 payload (колонка `token_events.metadata`, миграция 0011); API `/api/b2b/registry-services` (пуст, пока нет v3-чекпоинтов); верификатор: on-chain → фолбэк `registry-services.json` |
-| Корни партий | уже якорятся в state_root (v1), печати партий в `batches/seal-state.json` работают |
-| Внешние узлы (`seed1-4.geocoin.network`, пиров 4+2) | **старый код** — держим v1 |
+| Корни партий | уже якорятся в `state_root` (v1), печати партий и состояние якорения хранятся в SQLite WAL (`geocoin-backend.sqlite`) |
+| Внешние узлы (`seed1-4.geocoin.network`) | **старый код** — держим v1 |
 
 ### 3.1. Предохранитель в чекере (флаг больше не решает сам)
 
-Флаг `-anchor-metadata` только **разрешает** v3, но не включает его: перед
-отправкой чекпоинта чекер спрашивает ноду методом
+Флаг `--anchor-metadata` только **разрешает** v3, но не включает его: перед
+отправкой чекпоинта `crates/backend` спрашивает ноду методом
 `getaccountingcheckpointv3info` и строит v3-payload лишь при ответе
 `ready:true`, `enabled:true` и достигнутой `activation_height`. Нода без
 сетевого апгрейда такого метода не знает (RPC отвечает `-32601 Method not
-found`) — чекер молча падает обратно на версию 1 и пишет в лог
-`чекпоинт v3 заблокирован (…) — отправляем версию 1`.
+found`) — чекер безопасно падает обратно на версию 1 и пишет предупреждение в лог.
 
 Поэтому случайно выставленный флаг на старой ноде не создаёт v3-транзакцию:
 контракт метода — часть тех самых изменений в ноде, без которых v3 не может
-стартовать нигде (проверено на mainnet-ноде 31.57.17.207: метод отсутствует).
+стартовать нигде.
 
 ## 4. Порядок включения (когда решите)
 
-1. **Подготовка релиза** — собрать бандл ноды (как v0.1.3-ed7f6cfb…) с
-   текущим main и разложить в `releases/` на всех известных нодах:
-   - `45.12.114.4` (майнер, бинар в `/opt/geocoin/`, RPC user `geocoin`),
-   - `188.130.154.62`, `217.60.37.56`, `31.58.79.166`
-     (`/opt/geocoin/releases/<ver>/…/bin/geocoin-node`, RPC `geocoin-admin`),
-   - `31.57.17.207` (`/opt/geocoin-node/geocoin-node`).
+1. **Подготовка релиза** — собрать бандл ноды (как `v0.1.3-...`) с текущим `main`
+   и разложить по узлам согласно приватному inventory (хосты, пути и RPC-учётные
+   записи ведутся строго вне публичного репозитория):
+   - `<miner-host>` (майнер),
+   - `<seed-host-1..N>` (сид-ноды),
+   - `<checker-host>` (узел чекера).
 2. **Окно обновления** для внешних операторов (объявить в Telegram-канале
    GeoCoin): все узлы сети обновляются до релиза с v3. Проверить готовность:
    `geocoin-node --version` (0.1.3+ с билда после `e79f197`).
 3. **Включение на чекере** (после того как обновлённая нода отдаёт
    `getaccountingcheckpointv3info`: `ready:true`, `enabled:true`, высота
-   активации пройдена — иначе чекер оставит v1 и запишет отказ в лог):
+   активации пройдена — иначе чекер оставит v1 и запишет отказ в лог).
+   Используйте systemd drop-in override вместо правки unit-файла через `sed -i`:
    ```bash
-   # на 31.57.17.207
-   sed -i 's/-anchor -rpc-url/-anchor -anchor-metadata -rpc-url/' \
-       /etc/systemd/system/geocoin-parts.service
-   systemctl daemon-reload && systemctl restart geocoin-parts
+   # на <checker-host>
+   sudo mkdir -p /etc/systemd/system/geocoin-parts.service.d
+   sudo tee /etc/systemd/system/geocoin-parts.service.d/v3.conf <<'EOF'
+   [Service]
+   Environment="GEOCOIN_ANCHOR_EXTRA_FLAGS=--anchor-metadata --unique-namespace false"
+   EOF
+   sudo systemctl daemon-reload && sudo systemctl restart geocoin-parts
    ```
+   *(Флаг `--unique-namespace false` обязателен на проде при первичной регистрации
+   реестра, чтобы `namespace` остался ровно `"parts-units"` и в v3-метаданные
+   подставился `"verify_url": "https://check.geocoin.network/batch/{value}"`;
+   по умолчанию `--unique-namespace true` добавляет суффикс для изолированных стендов.
+   Убедитесь, что `ExecStart` в unit-файле передаёт `$GEOCOIN_ANCHOR_EXTRA_FLAGS`
+   либо пересоздайте `ExecStart=` в drop-in с нужными флагами.)*
 4. **Верификация** (следующий чекпоинт):
    - `getrawmempool` → tx чекпоинта; после майнинга блока — txid в эксплорере;
    - в БД эксплорера: `SELECT metadata FROM token_events
@@ -89,11 +98,10 @@ found`) — чекер молча падает обратно на версию 
    - верификатор B2B: подсказка «Verify via GeoCoin Parts →» из on-chain.
 5. **Откат при проблемах** (порядок важен):
    ```bash
-   # чекер: убрать флаг (чекпоинты снова v1)
-   sed -i 's/-anchor -anchor-metadata -rpc-url/-anchor -rpc-url/' \
-       /etc/systemd/system/geocoin-parts.service
-   systemctl daemon-reload && systemctl restart geocoin-parts
-   # v3-tx не замайнена → вычистить из mempool всех нод ОДНОВРЕМЕННО
+   # чекер: убрать drop-in override (чекпоинты снова v1)
+   sudo rm -f /etc/systemd/system/geocoin-parts.service.d/v3.conf
+   sudo systemctl daemon-reload && sudo systemctl restart geocoin-parts
+   # если v3-tx не замайнена → вычистить из mempool всех нод ОДНОВРЕМЕННО
    # (параллельный рестарт всех geocoin-node; по одиночке tx возвращается
    #  из mempool соседей)
    ```

@@ -2,7 +2,7 @@
 
 > Назначение: демонстрация «Модуля 2» клиентского документа
 > («B2B-платформа контроля фармацевтических поставок…») на живом стенде.
-> Это **демо-MVP**: реальная разработка под клиента выполняется позже.
+> Реализован на **Rust + SQLite WAL** (`crates/finance`, общий домен в `crates/core`).
 > Опирается на протокол GeoCoin: финансовый профиль сайдчейнов реализован
 > в ноде (профиль `financial`, checkpoint policy/version `2/2`, mint/redeem,
 > SCP2) — см. главный репозиторий GeoCoin, `docs/BLOCKCHAIN_CAPABILITIES_RU.md`.
@@ -18,167 +18,163 @@
 двойной записи, статусы договоров, settlement-отчёты. Реальные платежи
 остаются вне контура — отчёт является основанием для бухгалтерии/банка.
 
-| Есть в демо | Нет в демо (roadmap под клиента) |
+| Есть в MVP (`crates/finance`) | Roadmap под клиента |
 | --- | --- |
-| Договоры: эскроу DvP, рассрочка с траншами, ретро-бонусы | Финансовый сайдчейн на ноде (ISSUE_SIDECHAIN, SCP2-чекпоинты) |
-| Журнал двойной записи с хеш-цепочкой и чекпоинтами | L1-якорение журнала (сейчас — локальные записи высота/корень) |
-| Интеграция с учётным контуром через REST (polling) | Подпись операций operations-quorum'ом |
-| Панель завода/финансиста в стиле GeoCoin | Интеграция с банковскими/API-платёжными шлюзами |
-| Settlement-отчёты JSON + CSV (Excel-совместимые) | Многосторонние договоры (3+ партии), налоговые поля |
+| Договоры: эскроу DvP, рассрочка с траншами, ретро-бонусы | Финансовый сайдчейн на ноде (`ISSUE_SIDECHAIN`, SCP2-чекпоинты) |
+| ACID SQLite WAL журнал двойной записи с хеш-цепочкой и чекпоинтами | L1-якорение журнала (сейчас — локальные чекпоинты высота/корень) |
+| Интеграция с учётным контуром через REST (polling + Bearer-токен) | Подпись операций operations-quorum'ом / HSM |
+| Мультиязычная панель завода в стиле GeoCoin (RU/EN/DE/ES/ZH) | Интеграция с банковскими/API-платёжными шлюзами |
+| Settlement-отчёты JSON + CSV (Excel-совместимые, защита от CSV-инъекций) | Многосторонние договоры (3+ партии), налоговые поля |
 
 ## 2. Договоры и три сценария
 
 Все договоры привязаны к партии учётного контура (`batch_id`). Сумма задаётся
-**суммой контракта** (минорные единицы, целочисленная арифметика — float в
-деньгах запрещён).
+**суммой контракта** в точных минорных единицах (`Money(i64)`) или десятичной
+строкой (`"48000.00"`, парсится без `f64` — двоичный float в деньгах запрещён).
 
 ### 2.1 Сценарий А: эскроу Delivery-vs-Payment
 
 ```
-draft ──lock──► locked ──custody в геозону дистрибьютора──► accepted ──► released
-   │                                                     │                │
-   └──────────cancel: возврат депозита──────────◄────────┘                └─ settlement-отчёт
+draft ──lock──► locked ──custody (dealer_id + country)──► accepted ──► released
+   │              │                                          │            │
+   └──────────────┴────────cancel: возврат депозита──────────┘            └─ settlement-отчёт
 ```
 
+- **Строгая статусная машина**: авто-приёмка (`accepted`) и выплата (`released`)
+  возможны **только** из статуса `locked` (после блокировки депозита), с проверкой
+  как `zone.dealer_id`, так и `zone.country` (если указана).
 - Депозит дистрибьютора блокируется проводкой `ESCROW_DEPOSIT_LOCK`
   (`dist:<party>` → `escrow:<contract>`).
 - «Приёмка» = custody-перевод партии в геозону договора **в учётном контуре**
-  (`POST /api/custody/transfer`); finance-сервис замечает при сверке.
-- `auto_release` (по умолчанию on): проводка `ESCROW_RELEASE` в пользу
-  производителя сразу после приёмки; иначе — ручная кнопка/`POST .../release`.
-- Повторная выплата невозможна (статусная машина + идемпотентность).
+  (`POST /api/custody/transfer`); `finance` фиксирует при сверке.
+- `auto_release` (по умолчанию `true`): проводка `ESCROW_RELEASE` в пользу
+  производителя выполняется **в одной SQLite-транзакции** со сменой статуса,
+  что полностью исключает двойную выплату при рестарте.
+- Отмена (`cancel`) запрещена для уже `released` и `cancelled` договоров.
 
 ### 2.2 Сценарий Б: рассрочка под подтверждённое выбытие
 
 - Транши задаются парами «порог выбытия → доля суммы»:
   `[{"redeem_pct":25,"pay_pct":30},{"redeem_pct":50,"pay_pct":30},{"redeem_pct":75,"pay_pct":40}]`.
-  Σpay_pct = 100; остаток округления добавляется последнему траншу
-  (`SplitByPercents`), распределение всегда сходится точно в сумму договора.
-- Порог считается по доле **погашенных покупателями упаковок** партии
-  (источник: `GET /api/batch/{id}/finance` учётного контура).
-- `term_days` (60–120): при наступлении срока транши переводятся в payable
-  независимо от порога («плановая выплата по сроку»).
-- Выплата транша: проводка `TRANCHE_PAYOUT` (`dist:` → `mfr:`) +
-  settlement-отчёт; все транши закрыты → договор `completed`.
+  Σ`pay_pct` = 100; целочисленное деление через `i128` (`split_by_percents`),
+  остаток округления добавляется последнему траншу — сумма всегда сходится до цента.
+- Порог считается по доле **погашенных в допустимой стране (`zone.country`) упаковок**
+  (серый экспорт не приближает порог траншей дистрибьютора).
+- `term_days`: транши с `redeem_pct == 0` и плановые остатки переходят в `payable`
+  строго при наступлении срока договора (`now >= due_at`), а не через 24 часа.
+- Выплата транша: атомарная проводка `TRANCHE_PAYOUT` (`mfr:` ← `dist:`) +
+  settlement-отчёт; когда все транши оплачены → договор `completed`.
 
 ### 2.3 Сценарий В: ретро-бонусы за подтверждённую реализацию
 
-- Договор: `pool` на партию + `allowed_countries` (ISO-3166) + аптечная сеть
-  (`chain_id`). Бонус за единицу = `pool / units_total`.
-- Каждое погашение упаковки в разрешённой стране → проводка
-  `BONUS_ACCRUAL` (`bonus:pool:<c>` → `bonus:accrued:<chain>`), ref =
-  `<contract>/<unit_id>` — по проводке видно, какая упаковка заработала бонус.
-- Погашения **вне** разрешённых стран (серый экспорт) не начисляются:
-  счётчики `blocked_units` / `blocked_money` видны в панели — это и есть
-  «блокировка начисления бонусов недобросовестному дистрибьютору» из
-  клиентского документа, только честно: без начисления, а не через
-  отдельный бонусный движок.
+- Договор: `pool` на партию + `allowed_countries` (ISO-3166 alpha-2) + аптечная
+  сеть (`chain_id`). Бонус за единицу = `pool / units_total`.
+- Дедупликация ведётся по таблице `processed_redemptions(contract_id, unit_id)` в
+  SQLite — не зависит от порядка записей и устойчива к рестартам.
+- Каждое погашение упаковки в разрешённой стране без флагов `custody_mismatch` /
+  `custody_critical` → проводка `BONUS_ACCRUAL`
+  (Дебет `bonus:accrued:<chain>`, Кредит `bonus:pool:<id>`), `ref = <contract>/<unit_id>`.
+- Погашения **вне** разрешённых стран (серый экспорт) или с риск-флагами custody
+  не начисляются и фиксируются в `blocked_units` / `blocked_money`.
 - `POST /api/finance/bonus/{id}/payout` — выплата начисленного:
-  проводка `BONUS_PAYOUT` (`bonus:accrued:` → `settlement:bank`) + отчёт.
+  проводка `BONUS_PAYOUT` (Дебет `settlement:bank`, Кредит `bonus:accrued:<chain>`)
+  обнуляет баланс `bonus:accrued:<chain>` (строго сходящаяся двойная запись) +
+  settlement-отчёт.
+- `POST /api/finance/bonus/{id}/close` — явное закрытие бонусной программы после
+  выплаты всех начислений (`accrued_money == 0`).
 
 ## 3. Журнал расчётов и чекпоинты
 
-- Двойная запись: каждая проводка двигает два счёта. Схема счетов плоская:
-  `escrow:<contract>`, `dist:<party>`, `mfr:<party>`, `bonus:pool:<c>`,
-  `bonus:accrued:<chain>`, `settlement:bank`. Балансы по счёту+валюте.
-- Хеш-цепочка: `h_i = SHA-256(h_{i-1} || canonical(entry_i))`. Корень
-  (`state_root` контура) отображается в панели.
-- Чекпоинт: `POST /api/finance/checkpoint` — запись «высота + корень + число
-  проводок». В демо чекпоинты локальные (`kind: demo`); в проде журнал живёт
-  в финансовом сайдчейне, чекпоинты — `BATCH_SIDECHAIN_CHECKPOINT` с
-  SCP2-доказательством (protocol 2/2), обеспечены депозитом и SLASH_DEPOSIT.
+- Двойная запись в SQLite WAL (`ledger_entries`): каждая проводка двигает ровно два
+  разных счёта (`debit != credit`), запрещены неположительные суммы и `|` в именах.
+- Каноническая хеш-цепочка (`hash_entry`):
+  `SHA-256("geocoin:finance:ledger:v1" || prev_32B || seq_be || ts_be || lp(kind) || lp(debit) || lp(credit) || lp(currency) || lp(ref) || amount_be)`.
+  Целостность всей цепочки проверяется автоматически при каждом старте сервиса.
+- Чекпоинт: `POST /api/finance/checkpoint` — фиксирует высоту, корень журнала и
+  число проводок в таблице `checkpoints`.
 
 ## 4. Интеграция с учётным контуром
 
 ```
-verification backend (:8087)                    finance (:8091)
-GET  /api/batch/{id}/finance  ◄────────────────── сверка каждые N сек
+verification backend (127.0.0.1:8087)           finance (127.0.0.1:8091)
+GET  /api/batch/{id}/finance  ◄────────────────── сверка каждые N сек (Bearer token)
    {units_total, units_redeemed, custody{holder,zone,country}, redemptions[...]}
-POST /api/custody/transfer ──── приёмка партии ──► эскроу: accepted → release
+POST /api/custody/transfer ──── приёмка партии ──► эскроу (locked): accepted → release
 POST /api/redeem ────────────── продажи ────────► транши: пороги; бонусы: начисление
 ```
 
-Новый эндпоинт backend'а `GET /api/batch/{id}/finance` — источник истины о
-товаре: счётчики погашений, текущая custody и список погашенных единиц со
-страной custody-зоны на момент погашения. Без backend'а сервис работает с
-демо-источником (`-demo`: партия `DEMO-LOT-0001`, 240 уп., кнопки симуляции
-в панели — по аналогии с `-demo-scan` в web-checker, в проде не включается).
+- `BackendSource` использует строгое построение URL через `url::Url` (`path_segments_mut`),
+  запрещает HTTP-редиректы (защита от утечки Bearer-токена) и никогда не удерживает
+  мьютекс БД во время сетевых запросов.
+- Без backend'а сервис работает с демо-источником (`--demo`: партия `DEMO-LOT-0001`,
+  240 уп., кнопки симуляции в панели).
 
-Ограничения интеграции (осознанные для MVP): polling, а не push; список
-погашений отдаётся целиком (курсор — счётчик обработанных записей); custody
-доверяется учётному контуру (спуфинг координат сканов — отдельная задача
-защиты `/api/scan` — реализована: лимиты по упаковке и адресу, подписанный
-токен сканера).
-
-## 5. Компоненты
+## 5. Компоненты (Rust)
 
 ```
-services/finance/
-  cmd/finance/main.go            запуск: -addr -data -backend -poll -demo
-  internal/finance/
-    money.go       Money (int64, минорные), SplitByPercents, доли выбытия
-    ledger.go      журнал двойной записи, хеш-цепочка, чекпоинты
-    contract.go    договоры (ESC/INS/BON), статусы, транши, store (JSON)
-    source.go      Source: BackendSource (REST) / DemoSource (синтетика)
-    engine.go      сверка и триггеры: эскроу, транши, бонусы (идемпотентно)
-    reports.go     settlement-отчёты JSON + CSV («;», BOM, мажорные)
-    api.go         REST /api/finance/*, /reports/*
-    web.go         go:embed панели
-    web/           панель завода в стиле GeoCoin (RU), /assets — шрифты/mark
-scripts/demo-finance-cycle.sh    полный прогон: партия → 3 договора →
-                                 приёмка → продажи → серый экспорт → отчёты
+crates/finance/
+  src/
+    main.rs        CLI: --addr --data --backend --backend-token-file --admin-token-file --poll --demo --allow-insecure-dev --allow-insecure-backend-http
+    model.rs       Contract (ESC/INS/BON), статусы, транши, LedgerEntry, Checkpoint, KPI
+    source.rs      BatchSource: BackendSource (REST) / DemoSource (синтетика)
+    engine.rs      SQLite WAL ACID-движок, хеш-цепочка, сверка, settlement-отчёты JSON + CSV
+    api.rs         Axum REST /api/finance/*, /reports/*, /healthz, Bearer-авторизация, CSP/CSRF-заголовки
+  web/             Мультиязычная панель завода (RU/EN/DE/ES/ZH), вшита через rust-embed
+scripts/demo-finance-cycle.sh    Полный E2E-прогон: партия → 3 договора →
+                                 приёмка → продажи → серый экспорт → выплаты → отчёты
 ```
 
 Запуск:
 ```sh
-# полный демо-прогон (поднимает оба контура и показывает сценарии в консоли)
+# полный E2E демо-прогон (собирает Rust-бинарники, прогоняет все сценарии и чисто останавливает серверы)
 bash scripts/demo-finance-cycle.sh
 
+# оставить панели открытыми на 127.0.0.1:8087 и 127.0.0.1:8091 для презентации
+bash scripts/demo-finance-cycle.sh --keep-running
+
 # или вручную
-go run ./services/backend/cmd/backend -batches fin-demo -addr :8087
-go run ./services/finance/cmd/finance -backend http://127.0.0.1:8087 -addr :8091
-# стенд без backend'а: go run ./services/finance/cmd/finance -demo -addr :8091
+cargo run --release -p geocoin-parts-backend -- --batches demo-out/finance --admin-token-file data/backend-token --addr 127.0.0.1:8087
+cargo run --release -p geocoin-parts-finance -- --backend http://127.0.0.1:8087 --backend-token-file data/backend-token --admin-token-file data/finance-token --addr 127.0.0.1:8091
+# стенд без backend'а:
+cargo run --release -p geocoin-parts-finance -- --demo --addr 127.0.0.1:8091
 ```
 
 ## 6. API финансового контура
 
+По умолчанию все мутирующие и служебные ручки защищены `Authorization: Bearer <token>`
+(`--admin-token-file` / `GEOCOIN_FINANCE_TOKEN`); для локальных стендов предусмотрены
+`--demo` или `--allow-insecure-dev`.
+
 | Метод | Путь | Что делает |
 | --- | --- | --- |
-| POST | `/api/finance/escrow` | создать эскроу `{batch_id, sum_major, currency, manufacturer, distributor, zone{dealer_id,name,country}, auto_release}` |
-| POST | `/api/finance/escrow/{id}/lock` | зафиксировать депозит (draft → locked) |
-| POST | `/api/finance/escrow/{id}/release` | выплатить производителю |
-| POST | `/api/finance/escrow/{id}/cancel` | отменить, вернуть депозит |
+| GET | `/healthz` | liveness-проверка |
+| POST | `/api/finance/escrow` | создать эскроу `{batch_id, sum_minor\|sum_major, currency, manufacturer, distributor, zone{dealer_id,name,country}, auto_release}` |
+| POST | `/api/finance/escrow/{id}/lock` | зафиксировать депозит (`draft → locked`) |
+| POST | `/api/finance/escrow/{id}/release` | выплатить производителю (`accepted → released`) |
+| POST | `/api/finance/escrow/{id}/cancel` | отменить (`draft\|locked\|accepted → cancelled`), вернуть депозит |
 | POST | `/api/finance/installment` | создать рассрочку `{...как эскроу, term_days, tranches[{redeem_pct,pay_pct}]}` |
 | POST | `/api/finance/installment/{id}/pay` | выплатить транш `{tranche: n}` |
-| POST | `/api/finance/bonus` | создать ретро-бонусы `{batch_id, pool_major, chain_id, allowed_countries[]}` |
+| POST | `/api/finance/bonus` | создать ретро-бонусы `{batch_id, pool_minor\|pool_major, chain_id, allowed_countries[], manufacturer?}` (`manufacturer` по умолчанию `"manufacturer"`) |
 | POST | `/api/finance/bonus/{id}/payout` | выплатить начисленное сети |
+| POST | `/api/finance/bonus/{id}/close` | закрыть бонусный договор при нулевом остатке начислений |
 | POST | `/api/finance/checkpoint` | чекпоинт журнала контура |
 | GET | `/api/finance/state` | снимок для панели: KPI, договоры, балансы, журнал, отчёты |
 | GET | `/api/finance/contract/{id}` | карточка договора + проводки |
-| GET | `/api/finance/reports`, `/reports/{file}` | список/скачивание JSON/CSV |
-| POST | `/api/finance/demo/transfer`, `/api/finance/demo/redeem` | только `-demo` |
+| GET | `/api/finance/reports`, `/reports/{file}` | список и скачивание JSON/CSV (с защитой от path traversal) |
+| POST | `/api/finance/demo/transfer`, `/api/finance/demo/redeem` | только `--demo` |
 
-Ошибки: `VALIDATION` (400), `NOT_PAYABLE`/`RELEASE_FAILED` (409) — статусная
-машина не даёт выплатить дважды или раньше порога.
+Ошибки: `VALIDATION` / `BAD_JSON` (400), `AUTH_REQUIRED` (401),
+`AUTH_NOT_CONFIGURED` / `CSRF_BLOCKED` (403), `NOT_FOUND` (404),
+`NOT_PAYABLE` (409), `BAD_CONTENT_TYPE` (415).
 
-## 7. Угрозы и контрмеры (уровень MVP)
+## 7. Угрозы и контрмеры
 
-| Угроза | Контрмера в демо | На проде |
+| Угроза | Контрмера в `crates/finance` | На проде |
 | --- | --- | --- |
-| Двойная выплата / выплата до условия | статусная машина + мьютекс движка + идемпотентные триггеры; тесты | то же + consensus финансового сайдчейна |
-| Расхождение балансов | двойная запись, тест `TestLedgerIntegrity` (Σдебет = Σкредит) | RocksDB + SCP2 проверка supply |
-| Подмена истории журнала | хеш-цепочка проводок, чекпоинты | чекпоинты в L1 (Falcon-512), SLASH_DEPOSIT |
-| Фиктивная приёмка (эскроу) | приёмка = custody-перевод учётного контура, а не флаг finance | operations quorum подписывает transfer |
-| Серые начисления бонусов | геозона из custody, `blocked_units/money` в панели | риск-флаги `custody_mismatch/critical` в начислении |
-| Спуфинг GPS проверок | вне scope MVP (см. TODO защиты `/api/scan`) | rate-limit + подписанный токен приложения-сканера |
-| Произвольное изменение договоров | API без аутентификации — только для стенда | CorporateIssuerPolicy (M-of-N, 4 роли) на операции контура |
-
-## 8. Ограничения демо и план перехода «под клиента»
-
-1. Журнал/договоры — JSON-файлы (как custody Фазы 1); прод — RocksDB сайдчейна.
-2. Чекпоинты контура — локальные; прод — `BATCH_SIDECHAIN_CHECKPOINT` (SCP2)
-   финансового сайдчейна, залог и слэшинг через `LOCK/TOP_UP/UNLOCK_DEPOSIT`.
-3. Валюта — код в договоре; курсы/FX не входят в MVP.
-4. Settlement — ручной по отчётам; интеграция с банком/ERP — отдельный проект.
-5. Аутентификация API и ролей — отсутствует (стенд), прод — issuance policy
-   из `B2B_FOUNDATION_RU.md`.
+| Двойная выплата / рестарт между записями | строгая статусная машина + единая ACID-транзакция SQLite (договор + проводка) | то же + consensus финансового сайдчейна |
+| Расхождение балансов / ошибки float | `Money(i64)` + `i128` доли + двойная запись (Σдебет = Σкредит) + `bonus:accrued` обнуляется при выплате | RocksDB + SCP2 проверка supply |
+| Подмена истории журнала | каноническая хеш-цепочка с проверкой всей цепи при старте, чекпоинты | чекпоинты в L1 (Falcon-512), `SLASH_DEPOSIT` |
+| Фиктивная приёмка (эскроу) | только из `locked`, сверка `dealer_id` + `country` с custody учётного контура | operations quorum подписывает transfer |
+| Серые начисления бонусов / траншей | `processed_redemptions(contract_id, unit_id)`, учёт страны и риск-флагов custody | риск-флаги + freeze quorum |
+| CSV/formula injection в отчётах | нейтрализация `=`, `+`, `-`, `@`, `\t`, `\r` в текстовых ячейках; права `0600`; атомарная запись | то же |
+| Несанкционированный доступ к API | loopback по умолчанию (`127.0.0.1`), Bearer-токен, CSRF-проверки `Origin`/`Sec-Fetch-Site` | `CorporateIssuerPolicy` (M-of-N, 4 роли) + mTLS |
