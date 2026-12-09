@@ -33,13 +33,8 @@ pub fn decode_seed32_hex(key_hex: &str) -> Result<Zeroizing<[u8; 32]>, SignerErr
     if trimmed.len() != 64 {
         return Err(SignerError::InvalidPrivateKey);
     }
-    let mut raw = Zeroizing::new(Vec::with_capacity(32));
-    *raw = hex::decode(trimmed).map_err(|_| SignerError::InvalidPrivateKey)?;
-    if raw.len() != 32 {
-        return Err(SignerError::InvalidPrivateKey);
-    }
     let mut seed = Zeroizing::new([0u8; 32]);
-    seed.copy_from_slice(&raw);
+    hex::decode_to_slice(trimmed, seed.as_mut()).map_err(|_| SignerError::InvalidPrivateKey)?;
     Ok(seed)
 }
 
@@ -178,7 +173,37 @@ mod tests {
         let wrong_seed =
             decode_seed32_hex("0000000000000000000000000000000000000000000000000000000000000002")
                 .expect("wrong seed");
-        assert!(sign_sidechain_tx_bytes(&wrong_seed, &raw).is_err());
+        assert!(matches!(
+            sign_sidechain_tx_bytes(&wrong_seed, &raw),
+            Err(SignerError::Tx(TxError::OwnerMismatch))
+        ));
+
+        // Tampering an input witness on RegisterAccountingSidechain MUST fail verify()
+        let mut tampered_input = parsed.clone();
+        tampered_input.witnesses[0].signature[0] ^= 0xFF;
+        assert!(!tampered_input.verify(true));
+
+        // Coinbase-shaped input on an owner-signed sidechain tx MUST NOT bypass verification
+        let mut fake_coinbase = parsed.clone();
+        fake_coinbase.inputs[0].prev_tx_hash = [0u8; 32];
+        fake_coinbase.inputs[0].vout = 0xFFFF_FFFF;
+        fake_coinbase.sidechain_signature.clear();
+        assert!(!fake_coinbase.is_coinbase());
+        assert!(!fake_coinbase.verify(true));
+
+        // Non-owner sidechain tx type MUST be rejected by sign_sidechain_owner
+        let mut checkpoint_tx = Transaction {
+            tx_type: TransactionType::SidechainCheckpoint,
+            sidechain_owner: addr,
+            ..Transaction::default()
+        };
+        let kp = ExpandedKeyPair::from_seed32(&seed).expect("kp");
+        assert!(matches!(
+            checkpoint_tx.sign_sidechain_owner(&kp, &checkpoint_tx.sidechain_owner.clone()),
+            Err(TxError::UnsupportedOwnerTxType(
+                TransactionType::SidechainCheckpoint
+            ))
+        ));
     }
 
     #[test]

@@ -10,9 +10,18 @@ const FALCON_SIG_MIN_SIZE: usize = FALCON_SIG_HEADER_SIZE + 2;
 const FALCON_SIG_MAX_SIZE: usize = 4096;
 
 pub fn pack_falcon_signature(public_key: &[u8], signature: &[u8]) -> Option<Vec<u8>> {
+    if public_key.is_empty() || signature.is_empty() {
+        return None;
+    }
+    let total = FALCON_SIG_HEADER_SIZE
+        .checked_add(public_key.len())?
+        .checked_add(signature.len())?;
+    if total > FALCON_SIG_MAX_SIZE {
+        return None;
+    }
     let pub_len = u16::try_from(public_key.len()).ok()?;
     let sig_len = u16::try_from(signature.len()).ok()?;
-    let mut out = Vec::with_capacity(FALCON_SIG_HEADER_SIZE + public_key.len() + signature.len());
+    let mut out = Vec::with_capacity(total);
     out.extend_from_slice(&FALCON_MAGIC);
     out.extend_from_slice(&pub_len.to_be_bytes());
     out.extend_from_slice(&sig_len.to_be_bytes());

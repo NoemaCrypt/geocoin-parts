@@ -1,16 +1,21 @@
 //! Validation, sanitization, and atomic file-persistence helpers.
 
-use std::fs::{self, OpenOptions};
-use std::io::{self, Write};
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, Read, Write};
 use std::path::Path;
 
+use subtle::ConstantTimeEq;
 use thiserror::Error;
+use zeroize::{Zeroize, Zeroizing};
+
+/// Default upper bound for secret token/key files loaded at startup (64 KiB).
+pub const MAX_SECRET_FILE_BYTES: usize = 64 * 1024;
 
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum ValidationError {
     #[error("batch label must match ^[A-Za-z0-9][A-Za-z0-9._-]{{0,63}}$")]
     InvalidBatchLabel,
-    #[error("batch_id must match ^[A-Za-z0-9._-]{{1,128}}$")]
+    #[error("batch_id must match ^[A-Za-z0-9][A-Za-z0-9._-]{{0,127}}$")]
     InvalidBatchId,
     #[error("invalid identifier or party name: {0}")]
     InvalidName(&'static str),
@@ -84,6 +89,7 @@ pub fn validate_party_name(raw: &str, max_len: usize) -> Result<String, Validati
 }
 
 /// Strictly validates settlement report filenames served from `/reports/{file}`.
+/// Requires an ASCII alphanumeric first character to block leading `-` option injection.
 pub fn validate_report_filename(name: &str) -> Result<&str, ValidationError> {
     if name.len() < 5 || name.len() > 128 {
         return Err(ValidationError::InvalidReportFilename);
@@ -92,9 +98,11 @@ pub fn validate_report_filename(name: &str) -> Result<&str, ValidationError> {
         .strip_suffix(".json")
         .or_else(|| name.strip_suffix(".csv"))
         .ok_or(ValidationError::InvalidReportFilename)?;
-    if stem.is_empty()
-        || !stem
-            .bytes()
+    let bytes = stem.as_bytes();
+    if bytes.is_empty()
+        || !bytes[0].is_ascii_alphanumeric()
+        || !bytes
+            .iter()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
     {
         return Err(ValidationError::InvalidReportFilename);
@@ -103,16 +111,16 @@ pub fn validate_report_filename(name: &str) -> Result<&str, ValidationError> {
 }
 
 /// Neutralizes CSV formula injection (Excel / LibreOffice Calc) on free-text cells:
-/// replaces CR/LF with spaces, strips non-printable control chars and UTF-8 BOM, and prefixes
-/// any cell starting (after optional leading whitespace) with `=`, `+`, `-`, `@`, or `\t` with `'`.
+/// replaces CR/LF/TAB with spaces, strips non-printable control chars and UTF-8 BOM, and prefixes
+/// any cell starting (after optional leading whitespace) with `=`, `+`, `-`, or `@` with `'`.
 #[must_use]
 pub fn sanitize_csv_cell(raw: &str) -> String {
     let cleaned: String = raw
         .chars()
         .filter_map(|c| match c {
-            '\r' | '\n' => Some(' '),
+            '\r' | '\n' | '\t' => Some(' '),
             '\u{FEFF}' => None,
-            c if c.is_control() && c != '\t' => None,
+            c if c.is_control() => None,
             other => Some(other),
         })
         .collect();
@@ -120,12 +128,134 @@ pub fn sanitize_csv_cell(raw: &str) -> String {
     let dangerous = trimmed_start
         .chars()
         .next()
-        .is_some_and(|c| matches!(c, '=' | '+' | '-' | '@' | '\t'))
-        || cleaned.starts_with('\t');
+        .is_some_and(|c| matches!(c, '=' | '+' | '-' | '@'));
     if dangerous {
         format!("'{cleaned}")
     } else {
         cleaned
+    }
+}
+
+/// Constant-time string comparison via `subtle::ConstantTimeEq`.
+#[must_use]
+pub fn ct_eq_str(a: &str, b: &str) -> bool {
+    bool::from(a.as_bytes().ct_eq(b.as_bytes()))
+}
+
+/// Verifies an HTTP `Authorization` header value against `expected` Bearer token
+/// in constant time (RFC 9110 case-insensitive `Bearer` scheme). Always returns `false`
+/// when `expected` is empty.
+#[must_use]
+pub fn verify_bearer_header(auth_header: Option<&str>, expected: &str) -> bool {
+    if expected.is_empty() {
+        return false;
+    }
+    let Some(raw) = auth_header else {
+        return false;
+    };
+    let trimmed = raw.trim();
+    let Some((scheme, rest)) = trimmed.split_once(' ') else {
+        return false;
+    };
+    if !scheme.eq_ignore_ascii_case("bearer") {
+        return false;
+    }
+    let token = rest.trim_start_matches(' ');
+    !token.is_empty() && ct_eq_str(token, expected)
+}
+
+/// Reads a UTF-8 secret file capped at `max_bytes`, trims surrounding whitespace,
+/// and scrubs intermediate byte buffers before returning a `Zeroizing<String>`.
+pub fn read_secret_file(path: &Path, max_bytes: usize) -> io::Result<Zeroizing<String>> {
+    let f = File::open(path)?;
+    let mut raw = Zeroizing::new(Vec::new());
+    f.take((max_bytes as u64).saturating_add(1))
+        .read_to_end(&mut raw)?;
+    if raw.len() > max_bytes {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("secret file exceeds {max_bytes} bytes"),
+        ));
+    }
+    let s = String::from_utf8(std::mem::take(&mut *raw)).map_err(|err| {
+        let mut bytes = err.into_bytes();
+        bytes.zeroize();
+        io::Error::new(io::ErrorKind::InvalidData, "secret file is not valid UTF-8")
+    })?;
+    let trimmed = s.trim().to_string();
+    drop(Zeroizing::new(s));
+    Ok(Zeroizing::new(trimmed))
+}
+
+/// Loads a secret from `file_path` (preferred) or falls back to `env_name`.
+/// Returns an error if `file_path` is provided but unreadable or empty after trimming.
+pub fn load_secret_from_file_or_env(
+    file_path: Option<&Path>,
+    env_name: &str,
+) -> io::Result<Option<Zeroizing<String>>> {
+    if let Some(p) = file_path {
+        let val = read_secret_file(p, MAX_SECRET_FILE_BYTES)?;
+        if val.is_empty() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "secret file is empty",
+            ));
+        }
+        return Ok(Some(val));
+    }
+    if let Ok(raw) = std::env::var(env_name) {
+        let trimmed = raw.trim().to_string();
+        drop(Zeroizing::new(raw));
+        if !trimmed.is_empty() {
+            return Ok(Some(Zeroizing::new(trimmed)));
+        }
+    }
+    Ok(None)
+}
+
+/// Returns `true` if `path` is a safe relative embedded-asset path (no traversal,
+/// backslashes, leading slashes, NUL, or control characters).
+#[must_use]
+pub fn is_safe_asset_path(path: &str) -> bool {
+    if path.is_empty()
+        || path.starts_with('/')
+        || path.contains('\\')
+        || path.chars().any(char::is_control)
+    {
+        return false;
+    }
+    path.split('/')
+        .all(|seg| !seg.is_empty() && seg != "." && seg != "..")
+}
+
+/// Canonical `Content-Type` header value for embedded static web assets.
+#[must_use]
+pub fn mime_for_asset_path(path: &str) -> &'static str {
+    let ext = path.rsplit('.').next().unwrap_or("");
+    if ext.eq_ignore_ascii_case("html") || ext.eq_ignore_ascii_case("htm") {
+        "text/html; charset=utf-8"
+    } else if ext.eq_ignore_ascii_case("js") || ext.eq_ignore_ascii_case("mjs") {
+        "application/javascript; charset=utf-8"
+    } else if ext.eq_ignore_ascii_case("css") {
+        "text/css; charset=utf-8"
+    } else if ext.eq_ignore_ascii_case("svg") {
+        "image/svg+xml"
+    } else if ext.eq_ignore_ascii_case("json") {
+        "application/json; charset=utf-8"
+    } else if ext.eq_ignore_ascii_case("png") {
+        "image/png"
+    } else if ext.eq_ignore_ascii_case("jpg") || ext.eq_ignore_ascii_case("jpeg") {
+        "image/jpeg"
+    } else if ext.eq_ignore_ascii_case("webp") {
+        "image/webp"
+    } else if ext.eq_ignore_ascii_case("ico") {
+        "image/x-icon"
+    } else if ext.eq_ignore_ascii_case("woff2") {
+        "font/woff2"
+    } else if ext.eq_ignore_ascii_case("txt") {
+        "text/plain; charset=utf-8"
+    } else {
+        "application/octet-stream"
     }
 }
 
@@ -197,6 +327,10 @@ mod tests {
         assert_eq!(sanitize_csv_cell("@SUM(A1)"), "'@SUM(A1)");
         assert_eq!(sanitize_csv_cell("\u{FEFF}=1+1"), "'=1+1");
         assert_eq!(sanitize_csv_cell("normal\ntext"), "normal text");
+        // Tab smuggling after leading space must be neutralized completely
+        assert_eq!(sanitize_csv_cell(" \tfoo"), "  foo");
+        assert_eq!(sanitize_csv_cell(" \t=1+1"), "'  =1+1");
+        assert_eq!(sanitize_csv_cell("\t=CMD"), "' =CMD");
     }
 
     #[test]
@@ -208,8 +342,51 @@ mod tests {
         assert!(validate_report_filename("a.csv").is_ok());
         assert!(validate_report_filename("ESC-0001-release-seq1-20261208.json").is_ok());
         assert!(validate_report_filename("BON-0001-payout-seq5-20261208.csv").is_ok());
+        assert!(validate_report_filename("-leading.json").is_err());
         assert!(validate_report_filename(".json").is_err());
         assert!(validate_report_filename("../ledger.json").is_err());
         assert!(validate_report_filename("foo.txt").is_err());
+    }
+
+    #[test]
+    fn verify_bearer_header_is_strict_and_case_insensitive() {
+        assert!(verify_bearer_header(
+            Some("Bearer secret-123"),
+            "secret-123"
+        ));
+        assert!(verify_bearer_header(
+            Some("bearer   secret-123"),
+            "secret-123"
+        ));
+        assert!(!verify_bearer_header(Some("Bearer "), ""));
+        assert!(!verify_bearer_header(Some("Bearer secret-123"), ""));
+        assert!(!verify_bearer_header(
+            Some("Basic secret-123"),
+            "secret-123"
+        ));
+        assert!(!verify_bearer_header(Some("Bearer wrong"), "secret-123"));
+        assert!(!verify_bearer_header(None, "secret-123"));
+    }
+
+    #[test]
+    fn read_secret_file_enforces_size_limit_and_trims() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("tok");
+        fs::write(&p, "  my-secret-token \n").unwrap();
+        let got = read_secret_file(&p, 64).unwrap();
+        assert_eq!(got.as_str(), "my-secret-token");
+
+        let big = dir.path().join("big");
+        fs::write(&big, vec![b'a'; 128]).unwrap();
+        assert!(read_secret_file(&big, 64).is_err());
+    }
+
+    #[test]
+    fn safe_asset_path_blocks_traversal() {
+        assert!(is_safe_asset_path("brands/cantabria/brand.js"));
+        assert!(!is_safe_asset_path(""));
+        assert!(!is_safe_asset_path("/etc/passwd"));
+        assert!(!is_safe_asset_path("brands/../secret"));
+        assert!(!is_safe_asset_path("brands\\cantabria"));
     }
 }

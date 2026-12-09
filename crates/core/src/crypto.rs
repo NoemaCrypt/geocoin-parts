@@ -139,7 +139,7 @@ pub fn validate_claim_code(raw: &str) -> Result<String, CryptoError> {
         return Err(CryptoError::InvalidClaimCode);
     }
     let trimmed = raw.trim();
-    if trimmed.starts_with('-') || trimmed.ends_with('-') {
+    if trimmed.starts_with('-') || trimmed.ends_with('-') || trimmed.contains("--") {
         return Err(CryptoError::InvalidClaimCode);
     }
     let canon = canonicalize_claim_code(trimmed);
@@ -180,10 +180,11 @@ pub fn verify_claim_hash(
 #[must_use]
 pub fn compute_batch_id(batch_root: &Hash32, label: &str) -> Hash32 {
     let trimmed = label.trim().as_bytes();
+    let label_len = u32::try_from(trimmed.len()).unwrap_or(u32::MAX);
     let mut h = Sha256::new();
     h.update(BATCH_DOMAIN);
     h.update(batch_root.as_bytes());
-    h.update((trimmed.len() as u32).to_be_bytes());
+    h.update(label_len.to_be_bytes());
     h.update(trimmed);
     Hash32(h.finalize().into())
 }
@@ -229,6 +230,7 @@ mod tests {
         );
         assert!(validate_claim_code(&format!("{code}\r")).is_err());
         assert!(validate_claim_code("111111\x0C111111111111111111").is_err());
+        assert!(validate_claim_code("111111--111111-111111-111111").is_err());
     }
 
     #[test]

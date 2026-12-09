@@ -1,35 +1,147 @@
-//! SHAKE256 incremental XOF and ChaCha20 AVX2-interleaved PRNG
-//! matching PQClean `falcon-512_clean` (`rng.c` / `inner.h`, MIT license).
+//! Self-contained FIPS-202 SHAKE256 incremental XOF (with zeroized Keccak-f[1600] sponge)
+//! and ChaCha20 AVX2-interleaved PRNG matching PQClean `falcon-512_clean`
+//! (`rng.c` / `inner.h`, MIT license).
 
-use sha3::digest::{ExtendableOutput, Update, XofReader};
-use sha3::{Shake256, Shake256Reader};
-use zeroize::Zeroize;
+use zeroize::{Zeroize, Zeroizing};
 
+const SHAKE256_RATE: usize = 136;
+
+const KECCAKF_RC: [u64; 24] = [
+    0x0000_0000_0000_0001,
+    0x0000_0000_0000_8082,
+    0x8000_0000_0000_808A,
+    0x8000_0000_8000_8000,
+    0x0000_0000_0000_808B,
+    0x0000_0000_8000_0001,
+    0x8000_0000_8000_8081,
+    0x8000_0000_0000_8009,
+    0x0000_0000_0000_008A,
+    0x0000_0000_0000_0088,
+    0x0000_0000_8000_8009,
+    0x0000_0000_8000_000A,
+    0x0000_0000_8000_808B,
+    0x8000_0000_0000_008B,
+    0x8000_0000_0000_8089,
+    0x8000_0000_0000_8003,
+    0x8000_0000_0000_8002,
+    0x8000_0000_0000_0080,
+    0x0000_0000_0000_800A,
+    0x8000_0000_8000_000A,
+    0x8000_0000_8000_8081,
+    0x8000_0000_0000_8080,
+    0x0000_0000_8000_0001,
+    0x8000_0000_8000_8008,
+];
+
+const KECCAKF_ROTC: [u32; 24] = [
+    1, 3, 6, 10, 15, 21, 28, 36, 45, 55, 2, 14, 27, 41, 56, 8, 25, 43, 62, 18, 39, 61, 20, 44,
+];
+
+const KECCAKF_PILN: [usize; 24] = [
+    10, 7, 11, 17, 18, 3, 5, 16, 8, 21, 24, 4, 15, 23, 19, 13, 12, 2, 20, 14, 22, 9, 6, 1,
+];
+
+fn keccak_f1600(st: &mut [u64; 25]) {
+    let mut bc = [0u64; 5];
+    for &rc in &KECCAKF_RC {
+        // Theta
+        for i in 0..5 {
+            bc[i] = st[i] ^ st[i + 5] ^ st[i + 10] ^ st[i + 15] ^ st[i + 20];
+        }
+        for i in 0..5 {
+            let t = bc[(i + 4) % 5] ^ bc[(i + 1) % 5].rotate_left(1);
+            for j in (0..25).step_by(5) {
+                st[j + i] ^= t;
+            }
+        }
+
+        // Rho + Pi
+        let mut t = st[1];
+        for i in 0..24 {
+            let j = KECCAKF_PILN[i];
+            bc[0] = st[j];
+            st[j] = t.rotate_left(KECCAKF_ROTC[i]);
+            t = bc[0];
+        }
+
+        // Chi
+        for j in (0..25).step_by(5) {
+            bc.copy_from_slice(&st[j..j + 5]);
+            for i in 0..5 {
+                st[j + i] ^= (!bc[(i + 1) % 5]) & bc[(i + 2) % 5];
+            }
+        }
+
+        // Iota
+        st[0] ^= rc;
+    }
+    bc.zeroize();
+}
+
+/// FIPS-202 SHAKE256 incremental XOF whose Keccak sponge state is zeroized on drop.
 pub(crate) struct Shake256Stream {
-    reader: Shake256Reader,
+    state: Zeroizing<[u64; 25]>,
+    pos: usize,
+    squeezing: bool,
 }
 
 impl Shake256Stream {
-    pub(crate) fn from_seed(seed: &[u8]) -> Self {
-        let mut h = Shake256::default();
-        h.update(seed);
+    fn new() -> Self {
         Self {
-            reader: h.finalize_xof(),
+            state: Zeroizing::new([0u64; 25]),
+            pos: 0,
+            squeezing: false,
         }
     }
 
-    pub(crate) fn from_parts(a: &[u8], b: &[u8]) -> Self {
-        let mut h = Shake256::default();
-        h.update(a);
-        h.update(b);
-        Self {
-            reader: h.finalize_xof(),
+    fn absorb(&mut self, data: &[u8]) {
+        debug_assert!(!self.squeezing);
+        for &b in data {
+            self.state[self.pos >> 3] ^= u64::from(b) << ((self.pos & 7) << 3);
+            self.pos += 1;
+            if self.pos == SHAKE256_RATE {
+                keccak_f1600(&mut self.state);
+                self.pos = 0;
+            }
         }
+    }
+
+    fn finalize_absorb(&mut self) {
+        if !self.squeezing {
+            self.state[self.pos >> 3] ^= 0x1Fu64 << ((self.pos & 7) << 3);
+            self.state[(SHAKE256_RATE - 1) >> 3] ^= 0x80u64 << (((SHAKE256_RATE - 1) & 7) << 3);
+            keccak_f1600(&mut self.state);
+            self.pos = 0;
+            self.squeezing = true;
+        }
+    }
+
+    pub(crate) fn from_seed(seed: &[u8]) -> Self {
+        let mut s = Self::new();
+        s.absorb(seed);
+        s.finalize_absorb();
+        s
+    }
+
+    pub(crate) fn from_parts(a: &[u8], b: &[u8]) -> Self {
+        let mut s = Self::new();
+        s.absorb(a);
+        s.absorb(b);
+        s.finalize_absorb();
+        s
     }
 
     #[inline]
     pub(crate) fn extract(&mut self, out: &mut [u8]) {
-        self.reader.read(out);
+        debug_assert!(self.squeezing);
+        for slot in out.iter_mut() {
+            if self.pos == SHAKE256_RATE {
+                keccak_f1600(&mut self.state);
+                self.pos = 0;
+            }
+            *slot = ((self.state[self.pos >> 3] >> ((self.pos & 7) << 3)) & 0xFF) as u8;
+            self.pos += 1;
+        }
     }
 }
 
@@ -52,8 +164,8 @@ impl Drop for FalconPrng {
 
 impl FalconPrng {
     pub(crate) fn init(src: &mut Shake256Stream) -> Self {
-        let mut tmp = [0u8; 56];
-        src.extract(&mut tmp);
+        let mut tmp = Zeroizing::new([0u8; 56]);
+        src.extract(tmp.as_mut());
         let mut state_d32 = [0u32; 12];
         for (i, word) in state_d32.iter_mut().enumerate() {
             let off = i << 2;
@@ -62,7 +174,6 @@ impl FalconPrng {
         let tl = u32::from_le_bytes([tmp[48], tmp[49], tmp[50], tmp[51]]) as u64;
         let th = u32::from_le_bytes([tmp[52], tmp[53], tmp[54], tmp[55]]) as u64;
         let counter = tl + (th << 32);
-        tmp.zeroize();
 
         let mut p = Self {
             buf: [0u8; 512],
@@ -78,8 +189,8 @@ impl FalconPrng {
         const CW: [u32; 4] = [0x6170_7865, 0x3320_646E, 0x7962_2D32, 0x6B20_6574];
 
         let mut cc = self.counter;
+        let mut state = Zeroizing::new([0u32; 16]);
         for u in 0..8usize {
-            let mut state = [0u32; 16];
             state[0..4].copy_from_slice(&CW);
             state[4..16].copy_from_slice(&self.state_d32);
             state[14] ^= cc as u32;
@@ -163,5 +274,42 @@ impl FalconPrng {
             self.refill();
         }
         v
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shake256_matches_nist_fips202_kat_and_multi_block_squeeze() {
+        // NIST FIPS 202 SHAKE256("", 32 bytes)
+        let mut empty = Shake256Stream::from_seed(b"");
+        let mut out = [0u8; 32];
+        empty.extract(&mut out);
+        assert_eq!(
+            hex::encode(out),
+            "46b9dd2b0ba88d13233b3feb743eeb243fcd52ea62b81b82b50c27646ed5762f"
+        );
+
+        // SHAKE256("abc", 32 bytes)
+        let mut abc = Shake256Stream::from_seed(b"abc");
+        abc.extract(&mut out);
+        assert_eq!(
+            hex::encode(out),
+            "483366601360a8771c6863080cc4114d8db44530f8f1e1ee4f94ea37e78b5739"
+        );
+
+        // Multi-block absorb (>136 bytes) + multi-block squeeze (>136 bytes) split equivalence
+        let msg = [0xABu8; 300];
+        let mut full = Shake256Stream::from_seed(&msg);
+        let mut a = [0u8; 200];
+        full.extract(&mut a);
+
+        let mut parts = Shake256Stream::from_parts(&msg[..137], &msg[137..]);
+        let mut b = [0u8; 200];
+        parts.extract(&mut b[..73]);
+        parts.extract(&mut b[73..]);
+        assert_eq!(a, b);
     }
 }

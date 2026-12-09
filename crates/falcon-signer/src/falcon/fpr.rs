@@ -240,11 +240,6 @@ pub(crate) fn fpr_half(mut x: Fpr) -> Fpr {
     x
 }
 
-#[inline]
-pub(crate) fn fpr_double(x: Fpr) -> Fpr {
-    x.wrapping_add(((((((x >> 52) as u32) & 0x7FF).wrapping_add(0x7FF)) >> 11) as u64) << 52)
-}
-
 pub(crate) fn fpr_mul(x: Fpr, y: Fpr) -> Fpr {
     let xu = (x & ((1u64 << 52) - 1)) | (1u64 << 52);
     let yu = (y & ((1u64 << 52) - 1)) | (1u64 << 52);

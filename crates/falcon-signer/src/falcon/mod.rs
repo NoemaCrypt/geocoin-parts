@@ -12,7 +12,7 @@ pub(crate) mod vrfy;
 
 use rand::RngCore;
 use rand::rngs::OsRng;
-use zeroize::{Zeroize, Zeroizing};
+use zeroize::Zeroizing;
 
 use codec::{
     MAX_FG_BITS, MAX_FG_UPPER_BITS, comp_decode, comp_encode, modq_decode, modq_encode,
@@ -188,11 +188,16 @@ impl ExpandedKeyPair {
             hash_to_point_ct(&mut sc, &mut hm, LOGN);
         }
 
-        let mut sig_poly = [0i16; N];
-        {
-            let mut rng = Shake256Stream::from_seed(seed);
+        let mut sig_poly = Zeroizing::new([0i16; N]);
+        let mut sig = vec![0u8; MAX_SIG_BYTES];
+        sig[0] = 0x30 + (LOGN as u8);
+        sig[1..1 + NONCE_LEN].copy_from_slice(nonce);
+
+        // Matches PQClean `do_sign_dyn` + `comp_encode` retry loop reusing the same Shake256Stream.
+        let mut rng = Shake256Stream::from_seed(seed);
+        let vlen = loop {
             sign_dyn(
-                &mut sig_poly,
+                sig_poly.as_mut(),
                 &mut rng,
                 f.as_ref(),
                 g.as_ref(),
@@ -201,16 +206,11 @@ impl ExpandedKeyPair {
                 &hm,
                 LOGN,
             );
-        }
-
-        let mut sig = vec![0u8; MAX_SIG_BYTES];
-        sig[0] = 0x30 + (LOGN as u8);
-        sig[1..1 + NONCE_LEN].copy_from_slice(nonce);
-        let vlen = comp_encode(&mut sig[1 + NONCE_LEN..], &sig_poly, LOGN);
-        sig_poly.zeroize();
-        if vlen == 0 {
-            return Err("failed to compress Falcon signature");
-        }
+            let len = comp_encode(&mut sig[1 + NONCE_LEN..], sig_poly.as_ref(), LOGN);
+            if len != 0 {
+                break len;
+            }
+        };
         sig.truncate(1 + NONCE_LEN + vlen);
         Ok(sig)
     }
@@ -247,15 +247,6 @@ pub fn verify_digest32(
     {
         return false;
     }
-    if require_canonical && !is_canonical_signature_encoding(signature) {
-        return false;
-    }
-
-    let mut h = [0u16; N];
-    if modq_decode(&mut h, LOGN, &public_key[1..]) != PUBLIC_KEY_BYTES - 1 {
-        return false;
-    }
-    to_ntt_monty(&mut h, LOGN);
 
     let nonce = &signature[1..1 + NONCE_LEN];
     let sigbuf = &signature[1 + NONCE_LEN..];
@@ -266,6 +257,9 @@ pub fn verify_digest32(
         return false;
     }
     if consumed != sigbuf.len() {
+        if require_canonical {
+            return false;
+        }
         if sigbuf.len() == PADDED_SIG_BYTES - NONCE_LEN - 1 {
             if sigbuf[consumed..].iter().any(|&b| b != 0) {
                 return false;
@@ -274,6 +268,12 @@ pub fn verify_digest32(
             return false;
         }
     }
+
+    let mut h = [0u16; N];
+    if modq_decode(&mut h, LOGN, &public_key[1..]) != PUBLIC_KEY_BYTES - 1 {
+        return false;
+    }
+    to_ntt_monty(&mut h, LOGN);
 
     let mut hm = [0u16; N];
     {

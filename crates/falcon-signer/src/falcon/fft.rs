@@ -1,9 +1,7 @@
 //! FFT, inverse FFT, and polynomial arithmetic in FFT representation
 //! matching PQClean `falcon-512_clean` (`fft.c`, MIT license).
 
-use super::fpr::{
-    FPR_ZERO, Fpr, fpr_add, fpr_double, fpr_half, fpr_inv, fpr_mul, fpr_neg, fpr_sqr, fpr_sub,
-};
+use super::fpr::{FPR_ZERO, Fpr, fpr_add, fpr_half, fpr_inv, fpr_mul, fpr_neg, fpr_sqr, fpr_sub};
 use super::tables::{FPR_GM_TAB, FPR_P2_TAB};
 
 #[inline]
@@ -302,10 +300,4 @@ pub(crate) fn poly_merge_fft(f: &mut [Fpr], f0: &[Fpr], f1: &[Fpr], logn: u32) {
         f[(u << 1) + 1] = t_re;
         f[(u << 1) + 1 + hn] = t_im;
     }
-}
-
-#[allow(dead_code)]
-#[inline]
-pub(crate) fn _keep_fpr_double(x: Fpr) -> Fpr {
-    fpr_double(x)
 }

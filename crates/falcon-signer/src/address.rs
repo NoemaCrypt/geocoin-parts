@@ -34,7 +34,7 @@ pub fn base58_encode(data: &[u8]) -> String {
         return String::new();
     }
     let leading_zeros = data.iter().take_while(|&&b| b == 0).count();
-    let size = data.len() * 138 / 100 + 1;
+    let size = (data.len() / 100) * 138 + ((data.len() % 100) * 138) / 100 + 1;
     let mut b58 = vec![0u8; size];
 
     for &byte in data {

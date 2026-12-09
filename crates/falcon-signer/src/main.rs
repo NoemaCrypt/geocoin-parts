@@ -16,7 +16,7 @@ use std::fs::File;
 use std::io::{self, Read, Write};
 use std::process::ExitCode;
 
-use zeroize::Zeroizing;
+use zeroize::{Zeroize, Zeroizing};
 
 use geocoin_falcon_signer::tx::TxError;
 use geocoin_falcon_signer::{
@@ -61,18 +61,22 @@ fn print_usage() {
 
 fn read_bounded<R: Read>(mut reader: R, max_bytes: usize) -> Result<Vec<u8>, &'static str> {
     let mut out = Vec::new();
-    let mut buf = [0u8; 4096];
+    let mut buf = Zeroizing::new([0u8; 4096]);
     loop {
-        match reader.read(&mut buf) {
+        match reader.read(buf.as_mut()) {
             Ok(0) => return Ok(out),
             Ok(n) => {
                 if out.len() + n > max_bytes {
+                    out.zeroize();
                     return Err("input exceeded size limit");
                 }
                 out.extend_from_slice(&buf[..n]);
             }
             Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-            Err(_) => return Err("read failed"),
+            Err(_) => {
+                out.zeroize();
+                return Err("read failed");
+            }
         }
     }
 }
@@ -84,10 +88,10 @@ fn read_key_and_payload_stdin(
     let mut key_bytes = Zeroizing::new(Vec::with_capacity(MAX_KEY_BYTES));
     let mut payload_bytes = Vec::new();
     let mut reading_key = true;
-    let mut buf = [0u8; 4096];
+    let mut buf = Zeroizing::new([0u8; 4096]);
 
     loop {
-        match stdin.read(&mut buf) {
+        match stdin.read(buf.as_mut()) {
             Ok(0) => break,
             Ok(n) => {
                 for &b in &buf[..n] {
@@ -97,7 +101,11 @@ fn read_key_and_payload_stdin(
                             if !need_payload {
                                 // Stop immediately after key line in `addr` mode.
                                 let key_str = String::from_utf8(std::mem::take(&mut *key_bytes))
-                                    .map_err(|_| "non-UTF8 key")?;
+                                    .map_err(|err| {
+                                        let mut bytes = err.into_bytes();
+                                        bytes.zeroize();
+                                        "non-UTF8 key"
+                                    })?;
                                 return Ok((Zeroizing::new(key_str), String::new()));
                             }
                         } else {
@@ -119,7 +127,11 @@ fn read_key_and_payload_stdin(
         }
     }
 
-    let key_str = String::from_utf8(std::mem::take(&mut *key_bytes)).map_err(|_| "non-UTF8 key")?;
+    let key_str = String::from_utf8(std::mem::take(&mut *key_bytes)).map_err(|err| {
+        let mut bytes = err.into_bytes();
+        bytes.zeroize();
+        "non-UTF8 key"
+    })?;
     let payload_str = String::from_utf8(payload_bytes).map_err(|_| "non-UTF8 payload")?;
     Ok((Zeroizing::new(key_str), payload_str))
 }
@@ -138,8 +150,12 @@ fn read_key_from_fd(fd: u32) -> Result<Zeroizing<String>, &'static str> {
     #[cfg(unix)]
     {
         let file = File::open(path).map_err(|_| "failed to open key fd")?;
-        let raw = Zeroizing::new(read_bounded(file, MAX_KEY_BYTES)?);
-        let key_str = String::from_utf8(raw.to_vec()).map_err(|_| "non-UTF8 key")?;
+        let mut raw = Zeroizing::new(read_bounded(file, MAX_KEY_BYTES)?);
+        let key_str = String::from_utf8(std::mem::take(&mut *raw)).map_err(|err| {
+            let mut bytes = err.into_bytes();
+            bytes.zeroize();
+            "non-UTF8 key"
+        })?;
         Ok(Zeroizing::new(key_str))
     }
 }
@@ -156,13 +172,23 @@ fn write_line_checked(s: &str) -> Result<(), ExitCode> {
     Ok(())
 }
 
+fn validate_mode(mode: &str) -> Result<&str, ExitCode> {
+    match mode {
+        "addr" | "payload" | "tx" => Ok(mode),
+        other => {
+            let _ = writeln!(io::stderr(), "unknown mode: {other}");
+            Err(ExitCode::from(2))
+        }
+    }
+}
+
 fn run() -> Result<(), ExitCode> {
     harden_process();
     let args: Vec<String> = env::args().collect();
 
     let (mode, key_hex, data_hex): (&str, Zeroizing<String>, String) =
         if args.len() == 3 && args[1] == "--key-stdin" {
-            let mode = args[2].as_str();
+            let mode = validate_mode(args[2].as_str())?;
             let need_payload = mode != "addr";
             let (k, d) = read_key_and_payload_stdin(need_payload).map_err(|e| {
                 let _ = writeln!(io::stderr(), "{e}");
@@ -171,14 +197,14 @@ fn run() -> Result<(), ExitCode> {
             (mode, k, d)
         } else if args.len() == 4 && args[1] == "--key-fd" {
             let fd_val: u32 = args[2].parse().map_err(|_| {
-                let _ = writeln!(io::stderr(), "invalid --key-fd value (must be 3..1024)");
+                let _ = writeln!(io::stderr(), "invalid --key-fd value (must be 3..=1024)");
                 ExitCode::from(2)
             })?;
             if !(3..=1024).contains(&fd_val) {
-                let _ = writeln!(io::stderr(), "invalid --key-fd value (must be 3..1024)");
+                let _ = writeln!(io::stderr(), "invalid --key-fd value (must be 3..=1024)");
                 return Err(ExitCode::from(2));
             }
-            let mode = args[3].as_str();
+            let mode = validate_mode(args[3].as_str())?;
             let k = read_key_from_fd(fd_val).map_err(|e| {
                 let _ = writeln!(io::stderr(), "{e}");
                 ExitCode::from(2)
@@ -251,21 +277,17 @@ fn run() -> Result<(), ExitCode> {
             let signed = sign_sidechain_tx_bytes(&seed, &tx_bytes).map_err(|e| {
                 let _ = writeln!(io::stderr(), "{e}");
                 match e {
-                    SignerError::Tx(TxError::InvalidData(msg))
-                        if msg.contains("sidechain_owner") =>
-                    {
-                        ExitCode::from(4)
-                    }
-                    SignerError::Tx(TxError::Signing("tx.verify() failed")) => ExitCode::from(4),
+                    SignerError::Tx(
+                        TxError::MissingSidechainOwner
+                        | TxError::OwnerMismatch
+                        | TxError::SelfVerifyFailed,
+                    ) => ExitCode::from(4),
                     _ => ExitCode::from(3),
                 }
             })?;
             write_line_checked(&hex::encode(signed))
         }
-        other => {
-            let _ = writeln!(io::stderr(), "unknown mode: {other}");
-            Err(ExitCode::from(2))
-        }
+        _ => unreachable!("mode validated upfront"),
     }
 }
 

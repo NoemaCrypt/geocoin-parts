@@ -1,6 +1,8 @@
 //! NTT modulo q = 12289, signature verification, public key computation, and
 //! private key completion matching PQClean `falcon-512_clean` (`vrfy.c`, MIT license).
 
+use zeroize::Zeroizing;
+
 use super::common::is_short;
 use super::tables::{GMB, IGMB};
 
@@ -185,7 +187,7 @@ pub(crate) fn verify_raw(c0: &[u16], s2: &[i16], h: &[u16], logn: u32) -> bool {
 
 pub(crate) fn compute_public(h: &mut [u16], f: &[i8], g: &[i8], logn: u32) -> bool {
     let n = 1usize << logn;
-    let mut tt = vec![0u16; n];
+    let mut tt = Zeroizing::new(vec![0u16; n]);
     for u in 0..n {
         tt[u] = mq_conv_small(i32::from(f[u])) as u16;
         h[u] = mq_conv_small(i32::from(g[u])) as u16;
@@ -210,8 +212,8 @@ pub(crate) fn complete_private(
     logn: u32,
 ) -> bool {
     let n = 1usize << logn;
-    let mut t1 = vec![0u16; n];
-    let mut t2 = vec![0u16; n];
+    let mut t1 = Zeroizing::new(vec![0u16; n]);
+    let mut t2 = Zeroizing::new(vec![0u16; n]);
     for u in 0..n {
         t1[u] = mq_conv_small(i32::from(g[u])) as u16;
         t2[u] = mq_conv_small(i32::from(f_big[u])) as u16;

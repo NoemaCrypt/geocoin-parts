@@ -60,21 +60,34 @@ pub fn parent(a: &Digest32, b: &Digest32) -> Digest32 {
 
 /// Computes the Merkle root from a binary file of packed 32-byte leaf hashes
 /// using O(1) RAM via temporary level files inside a unique temp dir under `work_dir`.
+///
+/// Unlike [`Tree::new`], this streaming algorithm operates in O(1) RAM and therefore
+/// does not check for duplicate leaf hashes; callers are responsible for leaf uniqueness
+/// (e.g., CSPRNG 128-bit/256-bit `unit_id`s).
 pub fn streaming_root(leaves_path: &Path, work_dir: &Path) -> Result<Digest32, MerkleError> {
-    let meta = std::fs::metadata(leaves_path)?;
-    if meta.len() == 0 || meta.len() % 32 != 0 {
-        return Err(MerkleError::InvalidLeafFileLength(meta.len()));
+    let mut initial_file = File::open(leaves_path)?;
+    let meta_len = initial_file.metadata()?.len();
+    if meta_len == 0 || meta_len % 32 != 0 {
+        return Err(MerkleError::InvalidLeafFileLength(meta_len));
     }
 
-    let count_initial = meta.len() / 32;
+    let count_initial = meta_len / 32;
     if count_initial == 1 {
-        let mut f = File::open(leaves_path)?;
-        let mut root = [0u8; 32];
-        f.read_exact(&mut root)?;
-        let mut trailing = [0u8; 1];
-        if f.read(&mut trailing)? != 0 {
-            return Err(MerkleError::InvalidLeafFileLength(meta.len()));
+        let mut buf = [0u8; 33];
+        let mut filled = 0usize;
+        while filled < buf.len() {
+            match initial_file.read(&mut buf[filled..]) {
+                Ok(0) => break,
+                Ok(n) => filled += n,
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                Err(e) => return Err(e.into()),
+            }
         }
+        if filled != 32 {
+            return Err(MerkleError::InvalidLeafFileLength(filled as u64));
+        }
+        let mut root = [0u8; 32];
+        root.copy_from_slice(&buf[..32]);
         return Ok(root);
     }
 
@@ -82,16 +95,16 @@ pub fn streaming_root(leaves_path: &Path, work_dir: &Path) -> Result<Digest32, M
         .prefix("merkle-")
         .tempdir_in(work_dir)?;
 
-    let mut cur_path = leaves_path.to_path_buf();
-    let mut count = count_initial;
-    let mut level: usize = 0;
+    // First reduction reads from the already-opened handle to eliminate path TOCTOU.
+    let mut cur_path = tmp_dir.path().join("level-0.bin");
+    let mut count = reduce_level_file(initial_file, &cur_path)?;
+    let mut level: usize = 1;
 
     while count > 1 {
         let next_path = tmp_dir.path().join(format!("level-{level}.bin"));
-        count = reduce_level(&cur_path, &next_path)?;
-        if level > 0 {
-            let _ = std::fs::remove_file(&cur_path);
-        }
+        let next_in = File::open(&cur_path)?;
+        count = reduce_level_file(next_in, &next_path)?;
+        let _ = std::fs::remove_file(&cur_path);
         cur_path = next_path;
         level += 1;
     }
@@ -102,8 +115,7 @@ pub fn streaming_root(leaves_path: &Path, work_dir: &Path) -> Result<Digest32, M
     Ok(root)
 }
 
-fn reduce_level(in_path: &Path, out_path: &Path) -> Result<u64, MerkleError> {
-    let in_file = File::open(in_path)?;
+fn reduce_level_file(in_file: File, out_path: &Path) -> Result<u64, MerkleError> {
     let mut out_opts = std::fs::OpenOptions::new();
     out_opts.create_new(true).write(true);
     #[cfg(unix)]
@@ -117,6 +129,7 @@ fn reduce_level(in_path: &Path, out_path: &Path) -> Result<u64, MerkleError> {
 
     let mut pair = [0u8; 64];
     let mut written: u64 = 0;
+    let mut bytes_read: u64 = 0;
 
     loop {
         let mut filled = 0usize;
@@ -137,6 +150,7 @@ fn reduce_level(in_path: &Path, out_path: &Path) -> Result<u64, MerkleError> {
                 break;
             }
             64 => {
+                bytes_read += 64;
                 let mut left = [0u8; 32];
                 let mut right = [0u8; 32];
                 left.copy_from_slice(&pair[..32]);
@@ -146,9 +160,13 @@ fn reduce_level(in_path: &Path, out_path: &Path) -> Result<u64, MerkleError> {
                 written += 1;
             }
             n => {
-                return Err(MerkleError::InvalidLeafFileLength(n as u64));
+                return Err(MerkleError::InvalidLeafFileLength(bytes_read + n as u64));
             }
         }
+    }
+
+    if written == 0 {
+        return Err(MerkleError::InvalidLeafFileLength(0));
     }
 
     writer.flush()?;
@@ -348,5 +366,28 @@ mod tests {
         let a = [1u8; 32];
         let deep = vec![[2u8; 32]; MAX_PROOF_DEPTH + 1];
         assert!(!verify_proof(&a, &a, &deep));
+    }
+
+    #[test]
+    fn streaming_root_rejects_empty_and_misaligned_files() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let empty = dir.path().join("empty.bin");
+        File::create(&empty).expect("create");
+        assert!(matches!(
+            streaming_root(&empty, dir.path()),
+            Err(MerkleError::InvalidLeafFileLength(0))
+        ));
+
+        let bad = dir.path().join("bad.bin");
+        std::fs::write(&bad, [1u8; 70]).expect("write");
+        assert!(matches!(
+            streaming_root(&bad, dir.path()),
+            Err(MerkleError::InvalidLeafFileLength(70))
+        ));
+
+        // Direct reduce_level_file reports total observed length on misaligned stream
+        let out = dir.path().join("out.bin");
+        let err = reduce_level_file(File::open(&bad).expect("open"), &out).unwrap_err();
+        assert!(matches!(err, MerkleError::InvalidLeafFileLength(70)));
     }
 }

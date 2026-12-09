@@ -1,7 +1,7 @@
 //! WGS84 geodesic distance (Vincenty inverse with sphere fallback) and
 //! secondary risk engine for GeoCoin Parts.
 
-use std::collections::HashSet;
+use std::collections::{HashSet, VecDeque};
 
 use serde::{Deserialize, Deserializer, Serialize};
 use thiserror::Error;
@@ -255,9 +255,114 @@ pub fn evaluate(
             false
         };
 
+    // Timed cluster extremes helper for the 200-second sliding burst window:
+    // preserves each representative point's exact timestamp while staying O(N).
+    let bucket_extremes = |pts: &[(i64, f64, f64)]| -> Vec<(i64, f64, f64)> {
+        if pts.len() <= 11 {
+            return pts.to_vec();
+        }
+        let anchor = pts[0];
+        let cos_lat = anchor.1.to_radians().cos().abs().max(0.05);
+        let mut min_lat = anchor;
+        let mut max_lat = anchor;
+        let mut min_dlon_pt = anchor;
+        let mut max_dlon_pt = anchor;
+        let mut min_dlon = 0.0_f64;
+        let mut max_dlon = 0.0_f64;
+        let mut min_diag_a_pt = anchor;
+        let mut max_diag_a_pt = anchor;
+        let mut min_diag_a = 0.0_f64;
+        let mut max_diag_a = 0.0_f64;
+        let mut min_diag_b_pt = anchor;
+        let mut max_diag_b_pt = anchor;
+        let mut min_diag_b = 0.0_f64;
+        let mut max_diag_b = 0.0_f64;
+        let mut farthest = anchor;
+        let mut max_d = 0.0_f64;
+
+        for &p in &pts[1..] {
+            if p.1 < min_lat.1 {
+                min_lat = p;
+            }
+            if p.1 > max_lat.1 {
+                max_lat = p;
+            }
+            let dlat = p.1 - anchor.1;
+            let dlon = norm_lon(p.2 - anchor.2);
+            if dlon < min_dlon {
+                min_dlon = dlon;
+                min_dlon_pt = p;
+            }
+            if dlon > max_dlon {
+                max_dlon = dlon;
+                max_dlon_pt = p;
+            }
+            let dlon_scaled = dlon * cos_lat;
+            let diag_a = dlat + dlon_scaled;
+            if diag_a < min_diag_a {
+                min_diag_a = diag_a;
+                min_diag_a_pt = p;
+            }
+            if diag_a > max_diag_a {
+                max_diag_a = diag_a;
+                max_diag_a_pt = p;
+            }
+            let diag_b = dlat - dlon_scaled;
+            if diag_b < min_diag_b {
+                min_diag_b = diag_b;
+                min_diag_b_pt = p;
+            }
+            if diag_b > max_diag_b {
+                max_diag_b = diag_b;
+                max_diag_b_pt = p;
+            }
+            let d = distance_km(anchor.1, anchor.2, p.1, p.2);
+            if d > max_d {
+                max_d = d;
+                farthest = p;
+            }
+        }
+        let mut farthest2 = anchor;
+        let mut max_d2 = 0.0_f64;
+        for &p in pts {
+            let d = distance_km(farthest.1, farthest.2, p.1, p.2);
+            if d > max_d2 {
+                max_d2 = d;
+                farthest2 = p;
+            }
+        }
+        let mut reps = Vec::with_capacity(11);
+        for p in [
+            anchor,
+            min_lat,
+            max_lat,
+            min_dlon_pt,
+            max_dlon_pt,
+            min_diag_a_pt,
+            max_diag_a_pt,
+            min_diag_b_pt,
+            max_diag_b_pt,
+            farthest,
+            farthest2,
+        ] {
+            if !reps.contains(&p) {
+                reps.push(p);
+            }
+        }
+        reps
+    };
+
+    // Bounded 200s sliding window (50 km / 900 km/h = 200s) grouped into 20-second buckets
+    // (at most 11 buckets x 11 extreme points) so ping-pong / baseline-reset bursts like
+    // `t=0 A -> t=1 B(+33km) -> t=2 A -> t=3 D(-33km)` cannot evade velocity detection.
+    const BURST_WINDOW_SECS: i64 = 200;
+    const BURST_BUCKET_SECS: i64 = 20;
+    type BurstBucket = (i64, Vec<(i64, f64, f64)>);
+    let mut recent_buckets: VecDeque<BurstBucket> = VecDeque::new();
+
     let mut geo_velocity = false;
     let mut prev_ts_reps: Option<(i64, Vec<(f64, f64)>)> = None;
-    // Velocity baseline anchor catches sub-50 km multi-hop bursts (e.g. 44 km/s over 2s = 88 km/2s).
+    // Velocity baseline anchor also catches multi-hop bursts stretching beyond 200s.
     let mut anchor_ts_reps: Option<(i64, Vec<(f64, f64)>)> = None;
     for (ts, pts) in &clusters {
         let reps = cluster_extremes(pts);
@@ -279,6 +384,51 @@ pub fn evaluate(
                 break;
             }
         }
+        // Check against all recent extremes in the 200s sliding burst window.
+        while let Some((b_id, _)) = recent_buckets.front() {
+            let bucket_max_ts = b_id
+                .saturating_mul(BURST_BUCKET_SECS)
+                .saturating_add(BURST_BUCKET_SECS - 1);
+            if ts.saturating_sub(bucket_max_ts) > BURST_WINDOW_SECS {
+                recent_buckets.pop_front();
+            } else {
+                break;
+            }
+        }
+        'window: for (_, b_pts) in &recent_buckets {
+            for &(prev_ts, lat1, lon1) in b_pts {
+                let dt = ts.saturating_sub(prev_ts);
+                if dt < 0 {
+                    continue;
+                }
+                for &(lat2, lon2) in &reps {
+                    let d = distance_km(lat1, lon1, lat2, lon2);
+                    if d > 50.0 && (dt == 0 || (d / (dt as f64 / 3600.0)) > MAX_CIVIL_SPEED_KMH) {
+                        geo_velocity = true;
+                        break 'window;
+                    }
+                }
+            }
+        }
+        if geo_velocity {
+            break;
+        }
+        let b_id = ts.div_euclid(BURST_BUCKET_SECS);
+        if let Some((last_id, last_pts)) = recent_buckets.back_mut()
+            && *last_id == b_id
+        {
+            for &(lat, lon) in &reps {
+                last_pts.push((*ts, lat, lon));
+            }
+            if last_pts.len() > 11 {
+                *last_pts = bucket_extremes(last_pts);
+            }
+        } else {
+            let timed: Vec<(i64, f64, f64)> =
+                reps.iter().map(|&(lat, lon)| (*ts, lat, lon)).collect();
+            recent_buckets.push_back((b_id, timed));
+        }
+
         if let Some((anc_ts, ref anc_reps)) = anchor_ts_reps {
             if check_pair_velocity(anc_ts, anc_reps, *ts, &reps) {
                 geo_velocity = true;
@@ -317,10 +467,14 @@ pub fn evaluate(
         .collect();
     let mut custody_mismatch = false;
     if let Some(z) = zone {
-        if z.radius_km.is_finite() && z.radius_km > 0.0 && Coords::new(z.lat, z.lon).is_ok() {
+        if z.radius_km.is_finite()
+            && z.radius_km > 0.0
+            && z.radius_km <= MAX_RADIUS_KM
+            && Coords::new(z.lat, z.lon).is_ok()
+        {
             let min_ts = custody_since.unwrap_or(i64::MIN);
             for r in &public_recs {
-                if r.ts < min_ts {
+                if r.ts < min_ts || r.ts > max_ts {
                     continue;
                 }
                 if distance_km(r.lat, r.lon, z.lat, z.lon) > z.radius_km {
@@ -599,7 +753,38 @@ mod tests {
         let v_hops = evaluate(&hops, now, None, None);
         assert!(v_hops.flags.contains(&"geo_velocity".to_string()));
 
-        // 4. Coords Deserialize enforces WGS84 bounds.
+        // 4. Multi-hop ping-pong anchor-reset evasion attack:
+        // t=0 A -> t=1 B(+33.3km) -> t=2 A(would reset baseline anchor!) -> t=3 D(-33.3km)
+        // B <-> D is 66.6 km in 2s (~120,000 km/h) and MUST be flagged.
+        let pingpong = vec![
+            mk_scan(now - 3, 40.0, 0.0, ScanSource::Public),
+            mk_scan(now - 2, 40.3, 0.0, ScanSource::Public),
+            mk_scan(now - 1, 40.0, 0.0, ScanSource::Public),
+            mk_scan(now, 39.7, 0.0, ScanSource::Public),
+        ];
+        let v_pp = evaluate(&pingpong, now, None, None);
+        assert!(v_pp.flags.contains(&"geo_velocity".to_string()));
+
+        // 5. Future-dated scan beyond MAX_FUTURE_SKEW_SECS does not trigger custody_mismatch.
+        let zone = DealerZone {
+            dealer_id: "dist-madrid".into(),
+            country: "ES".into(),
+            name: "Madrid".into(),
+            names: Default::default(),
+            lat: 40.4168,
+            lon: -3.7038,
+            radius_km: 250.0,
+        };
+        let future_scan = vec![mk_scan(
+            now + MAX_FUTURE_SKEW_SECS + 100,
+            33.57,
+            -7.59,
+            ScanSource::Public,
+        )];
+        let v_future = evaluate(&future_scan, now, Some(&zone), Some(now - 3600));
+        assert!(!v_future.flags.contains(&"custody_mismatch".to_string()));
+
+        // 6. Coords Deserialize enforces WGS84 bounds.
         assert!(serde_json::from_str::<Coords>(r#"{"lat":999.0,"lon":0.0}"#).is_err());
         assert!(serde_json::from_str::<Coords>(r#"{"lat":40.0,"lon":-200.0}"#).is_err());
         assert!(serde_json::from_str::<Coords>(r#"{"lat":40.0,"lon":-3.7}"#).is_ok());

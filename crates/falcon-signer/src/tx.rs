@@ -32,6 +32,14 @@ pub enum TxError {
     InvalidData(&'static str),
     #[error("Unsupported transaction type for sidechain signer: {0}")]
     UnsupportedType(u8),
+    #[error("Transaction type {0:?} is not an owner-signed sidechain transaction")]
+    UnsupportedOwnerTxType(TransactionType),
+    #[error("tx missing sidechain_owner")]
+    MissingSidechainOwner,
+    #[error("tx sidechain_owner does not match signing key")]
+    OwnerMismatch,
+    #[error("tx.verify() self-check failed")]
+    SelfVerifyFailed,
     #[error("Unused transaction field: {0}")]
     UnusedField(&'static str),
     #[error("Signing failed: {0}")]
@@ -387,7 +395,8 @@ impl<'a> Reader<'a> {
 
 impl Transaction {
     pub fn is_coinbase(&self) -> bool {
-        self.inputs.len() == 1
+        self.tx_type == TransactionType::Standard
+            && self.inputs.len() == 1
             && self.inputs[0].prev_tx_hash == [0u8; 32]
             && self.inputs[0].vout == 0xFFFF_FFFF
     }
@@ -660,13 +669,8 @@ impl Transaction {
                 if tx.tx_type == TransactionType::SlashDeposit {
                     tx.sidechain_fraud_checkpoint_a = r.read_hash256()?;
                     tx.sidechain_fraud_checkpoint_b = r.read_hash256()?;
-                    if r.remaining() >= 4 {
-                        tx.sidechain_fraud_checkpoint_index_a = r.read_u16_le()?;
-                        tx.sidechain_fraud_checkpoint_index_b = r.read_u16_le()?;
-                    } else {
-                        tx.sidechain_fraud_checkpoint_index_a = 0xFFFF;
-                        tx.sidechain_fraud_checkpoint_index_b = 0xFFFF;
-                    }
+                    tx.sidechain_fraud_checkpoint_index_a = r.read_u16_le()?;
+                    tx.sidechain_fraud_checkpoint_index_b = r.read_u16_le()?;
                 }
             }
             TransactionType::SidechainCheckpoint => {
@@ -824,8 +828,14 @@ impl Transaction {
     }
 
     pub fn serialize(&self) -> Result<Vec<u8>, TxError> {
+        if self.witness_version != WITNESS_FORMAT_VERSION_CURRENT {
+            return Err(TxError::InvalidData("unsupported witness version"));
+        }
+        if self.witnesses.len() > self.inputs.len() {
+            return Err(TxError::InvalidData("witness count exceeds input count"));
+        }
         let mut data = self.serialize_without_witness()?;
-        let witness_count = self.witnesses.len().max(self.inputs.len());
+        let witness_count = self.inputs.len();
         let empty = TxWitness::default();
 
         data.push(self.witness_version);
@@ -902,37 +912,41 @@ impl Transaction {
     }
 
     /// Signs a sidechain owner transaction (`sidechain_signature` + all UTXO inputs) and self-verifies.
+    /// Stages mutations on a clone so `self` is left untouched if signing or verification fails.
     pub fn sign_sidechain_owner(
         &mut self,
         keypair: &ExpandedKeyPair,
         expected_addr: &str,
     ) -> Result<(), TxError> {
+        if !self.tx_type.is_owner_signed_sidechain() {
+            return Err(TxError::UnsupportedOwnerTxType(self.tx_type));
+        }
         if self.sidechain_owner.is_empty() {
-            return Err(TxError::InvalidData("tx missing sidechain_owner"));
+            return Err(TxError::MissingSidechainOwner);
         }
         if self.sidechain_owner != expected_addr {
-            return Err(TxError::InvalidData(
-                "tx sidechain_owner does not match signing key",
-            ));
+            return Err(TxError::OwnerMismatch);
         }
 
-        let payload = self.build_sidechain_payload_for_signing()?;
+        let mut signed = self.clone();
+        let payload = signed.build_sidechain_payload_for_signing()?;
         let msg32 = sha256(&payload);
-        self.sidechain_signature =
+        signed.sidechain_signature =
             sign_recoverable_message(&msg32, keypair).map_err(TxError::Signing)?;
 
         let recovered =
-            recover_signer_address_from_signed_message(&msg32, &self.sidechain_signature, true);
+            recover_signer_address_from_signed_message(&msg32, &signed.sidechain_signature, true);
         if recovered.as_deref() != Some(expected_addr) {
             return Err(TxError::Signing(
                 "tx payload signature self-check failed (address mismatch)",
             ));
         }
 
-        self.sign_inputs(keypair)?;
-        if !self.verify(true) {
-            return Err(TxError::Signing("tx.verify() failed"));
+        signed.sign_inputs(keypair)?;
+        if !signed.verify(true) {
+            return Err(TxError::SelfVerifyFailed);
         }
+        *self = signed;
         Ok(())
     }
 
@@ -981,6 +995,9 @@ impl Transaction {
         if self.witness_version != WITNESS_FORMAT_VERSION_CURRENT {
             return false;
         }
+        if self.witnesses.len() != self.inputs.len() {
+            return false;
+        }
         if self.is_coinbase() {
             return true;
         }
@@ -1013,13 +1030,7 @@ impl Transaction {
             if self.sidechain_owner.is_empty() || recovered != self.sidechain_owner {
                 return false;
             }
-            if matches!(
-                self.tx_type,
-                TransactionType::LockDeposit | TransactionType::TopUpSidechainDeposit
-            ) {
-                return self.verify_all_inputs(require_canonical);
-            }
-            return true;
+            return self.verify_all_inputs(require_canonical);
         }
 
         self.verify_all_inputs(require_canonical)

@@ -39,20 +39,26 @@ pub struct Money(pub i64);
 impl<'de> Deserialize<'de> for Money {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let minor = i64::deserialize(deserializer)?;
-        if minor.unsigned_abs() > (MAX_MONEY_MINOR as u64) * 100 {
-            return Err(serde::de::Error::custom(
-                "monetary amount exceeds cumulative bound",
-            ));
-        }
-        Ok(Self(minor))
+        Self::new_cumulative(minor)
+            .map_err(|_| serde::de::Error::custom("monetary amount exceeds cumulative bound"))
     }
 }
 
 impl Money {
     pub const ZERO: Self = Self(0);
 
+    /// Upper bound for cumulative ledger balances (`100 * MAX_MONEY_MINOR`).
+    pub const MAX_CUMULATIVE_MINOR: u64 = (MAX_MONEY_MINOR as u64) * 100;
+
     pub fn new(minor: i64) -> Result<Self, MoneyError> {
         if minor.unsigned_abs() > MAX_MONEY_MINOR as u64 {
+            return Err(MoneyError::ExceedsBound);
+        }
+        Ok(Self(minor))
+    }
+
+    pub fn new_cumulative(minor: i64) -> Result<Self, MoneyError> {
+        if minor.unsigned_abs() > Self::MAX_CUMULATIVE_MINOR {
             return Err(MoneyError::ExceedsBound);
         }
         Ok(Self(minor))
@@ -75,7 +81,7 @@ impl Money {
 
     pub fn checked_add(self, rhs: Self) -> Result<Self, MoneyError> {
         let v = self.0.checked_add(rhs.0).ok_or(MoneyError::Overflow)?;
-        if v.unsigned_abs() > (MAX_MONEY_MINOR as u64) * 100 {
+        if v.unsigned_abs() > Self::MAX_CUMULATIVE_MINOR {
             return Err(MoneyError::Overflow);
         }
         Ok(Self(v))
@@ -83,7 +89,7 @@ impl Money {
 
     pub fn checked_sub(self, rhs: Self) -> Result<Self, MoneyError> {
         let v = self.0.checked_sub(rhs.0).ok_or(MoneyError::Overflow)?;
-        if v.unsigned_abs() > (MAX_MONEY_MINOR as u64) * 100 {
+        if v.unsigned_abs() > Self::MAX_CUMULATIVE_MINOR {
             return Err(MoneyError::Overflow);
         }
         Ok(Self(v))
@@ -108,29 +114,23 @@ pub fn parse_major_decimal(input: &str) -> Result<Money, MoneyError> {
             "control characters not allowed".into(),
         ));
     }
-    let cleaned: String = trimmed
-        .chars()
-        .filter(|&c| c != ' ' && c != '\u{00A0}' && c != '_')
-        .collect();
-    if cleaned.is_empty() {
-        return Err(MoneyError::InvalidAmount("empty string".into()));
-    }
-    if cleaned.starts_with('-') || cleaned.starts_with('+') {
+    if trimmed.starts_with('-') || trimmed.starts_with('+') {
         return Err(MoneyError::InvalidAmount(
             "sign prefix not allowed for positive amounts".into(),
         ));
     }
 
     // Normalize decimal separator: allow at most one '.' or ','
-    let sep_count = cleaned.chars().filter(|&c| c == '.' || c == ',').count();
+    let sep_count = trimmed.chars().filter(|&c| c == '.' || c == ',').count();
     if sep_count > 1 {
         return Err(MoneyError::InvalidAmount(
             "multiple decimal separators".into(),
         ));
     }
-    let normalized = cleaned.replace(',', ".");
-    let (whole_str, frac_str) = match normalized.split_once('.') {
-        Some((w, f)) => {
+    let (raw_whole, frac_str) = match trimmed.find(['.', ',']) {
+        Some(idx) => {
+            let (w, rest) = trimmed.split_at(idx);
+            let f = &rest[1..];
             if f.is_empty() {
                 return Err(MoneyError::InvalidAmount(
                     "trailing decimal separator without digits".into(),
@@ -138,8 +138,15 @@ pub fn parse_major_decimal(input: &str) -> Result<Money, MoneyError> {
             }
             (w, f)
         }
-        None => (normalized.as_str(), ""),
+        None => (trimmed, ""),
     };
+
+    // Strip thousands separators ONLY from the integer part; never allow spaces/underscores
+    // inside the fractional digits (e.g. `"1. 5"` must be rejected).
+    let whole_str: String = raw_whole
+        .chars()
+        .filter(|&c| c != ' ' && c != '\u{00A0}' && c != '_')
+        .collect();
 
     if whole_str.is_empty() || !whole_str.bytes().all(|b| b.is_ascii_digit()) {
         return Err(MoneyError::InvalidAmount(
@@ -170,7 +177,7 @@ pub fn parse_major_decimal(input: &str) -> Result<Money, MoneyError> {
     let minor = whole
         .checked_mul(100)
         .and_then(|v| v.checked_add(frac))
-        .ok_or(MoneyError::Overflow)?;
+        .ok_or(MoneyError::ExceedsBound)?;
     Money::new_positive(minor)
 }
 
@@ -194,10 +201,8 @@ pub fn format_money(m: Money) -> String {
         grouped.push(ch);
     }
     grouped.push(',');
-    if minor < 10 {
-        grouped.push('0');
-    }
-    grouped.push_str(&minor.to_string());
+    grouped.push((b'0' + (minor / 10) as u8) as char);
+    grouped.push((b'0' + (minor % 10) as u8) as char);
     grouped
 }
 
@@ -221,6 +226,9 @@ pub fn format_major_comma(m: Money) -> String {
 pub fn split_by_percents(total: Money, pcts: &[u8]) -> Result<Vec<Money>, MoneyError> {
     if total.0 <= 0 {
         return Err(MoneyError::NonPositive);
+    }
+    if total.0 > MAX_MONEY_MINOR {
+        return Err(MoneyError::ExceedsBound);
     }
     if pcts.is_empty() {
         return Err(MoneyError::InvalidPercents("tranche list is empty".into()));
@@ -398,10 +406,19 @@ mod tests {
         assert!(parse_major_decimal("100.").is_err());
         assert!(parse_major_decimal("100,").is_err());
         assert!(parse_major_decimal("10\n0").is_err());
-        assert!(parse_major_decimal("999999999999999999").is_err());
+        assert!(parse_major_decimal("1. 5").is_err());
+        assert!(parse_major_decimal("1._5").is_err());
+        assert_eq!(
+            parse_major_decimal("999999999999999999"),
+            Err(MoneyError::ExceedsBound)
+        );
         // Regression test: Money::new(i64::MIN) must reject without panic or wrap!
         assert!(Money::new(i64::MIN).is_err());
         assert!(serde_json::from_str::<Money>(&i64::MIN.to_string()).is_err());
+        assert_eq!(
+            split_by_percents(Money(MAX_MONEY_MINOR + 1), &[50, 50]),
+            Err(MoneyError::ExceedsBound)
+        );
     }
 
     #[test]

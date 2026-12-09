@@ -1,7 +1,7 @@
 //! Deterministic Falcon-512 CLEAN key generation (`keygen`) and NTRU equation solver
 //! matching PQClean `falcon-512_clean` (`keygen.c`, MIT license) bit-for-bit.
 
-use zeroize::Zeroize;
+use zeroize::{Zeroize, Zeroizing};
 
 use super::codec::{MAX_FG_BITS, MAX_FG_UPPER_BITS};
 use super::fft::{
@@ -520,13 +520,13 @@ fn zint_bezout(u0: &mut [u32], v0: &mut [u32], x: &[u32], y: &[u32], len: usize)
     let x0i = modp_ninv31(x[0]);
     let y0i = modp_ninv31(y[0]);
 
-    let mut a = x[..len].to_vec();
-    let mut b = y[..len].to_vec();
+    let mut a = Zeroizing::new(x[..len].to_vec());
+    let mut b = Zeroizing::new(y[..len].to_vec());
     u0[0] = 1;
     u0[1..len].fill(0);
     v0[..len].fill(0);
-    let mut u1 = y[..len].to_vec();
-    let mut v1 = x[..len].to_vec();
+    let mut u1 = Zeroizing::new(y[..len].to_vec());
+    let mut v1 = Zeroizing::new(x[..len].to_vec());
     v1[0] = v1[0].wrapping_sub(1);
 
     let mut num = 62u32 * (len as u32) + 30;
@@ -608,10 +608,6 @@ fn zint_bezout(u0: &mut [u32], v0: &mut [u32], x: &[u32], y: &[u32], len: usize)
         rc |= aw;
     }
     let ok = (1u32.wrapping_sub((rc | rc.wrapping_neg()) >> 31)) & x[0] & y[0];
-    a.zeroize();
-    b.zeroize();
-    u1.zeroize();
-    v1.zeroize();
     ok != 0
 }
 
@@ -637,12 +633,12 @@ fn zint_add_scaled_mul_small(
         let wys = ((wy << scl) & 0x7FFF_FFFF) | tw;
         tw = wy >> (31 - scl);
 
-        let z = (i64::from(wys)
+        let z = i64::from(wys)
             .wrapping_mul(i64::from(k))
             .wrapping_add(i64::from(*xu))
-            .wrapping_add(i64::from(cc))) as u64;
+            .wrapping_add(i64::from(cc));
         *xu = (z as u32) & 0x7FFF_FFFF;
-        cc = ((z >> 31) as u32) as i32;
+        cc = (z >> 31) as i32;
     }
 }
 
@@ -777,8 +773,8 @@ fn poly_sub_scaled_ntt(
     let tlen = flen + 1;
     let mut gm = vec![0u32; n];
     let mut igm = vec![0u32; n];
-    let mut fk = vec![0u32; n * tlen];
-    let mut t1 = vec![0u32; n];
+    let mut fk = Zeroizing::new(vec![0u32; n * tlen]);
+    let mut t1 = Zeroizing::new(vec![0u32; n]);
 
     for u in 0..tlen {
         let p = PRIMES[u].p;
@@ -818,7 +814,6 @@ fn poly_sub_scaled_ntt(
             scl,
         );
     }
-    fk.zeroize();
 }
 
 #[inline]
@@ -884,11 +879,11 @@ fn make_fg_step(
 
     let mut fd = vec![0u32; hn * tlen];
     let mut gd = vec![0u32; hn * tlen];
-    let mut fs = fs_in[..n * slen].to_vec();
-    let mut gs = gs_in[..n * slen].to_vec();
+    let mut fs = Zeroizing::new(fs_in[..n * slen].to_vec());
+    let mut gs = Zeroizing::new(gs_in[..n * slen].to_vec());
     let mut gm = vec![0u32; n];
     let mut igm = vec![0u32; n];
-    let mut t1 = vec![0u32; n];
+    let mut t1 = Zeroizing::new(vec![0u32; n]);
 
     for u in 0..slen {
         let p = PRIMES[u].p;
@@ -970,8 +965,6 @@ fn make_fg_step(
         }
     }
 
-    fs.zeroize();
-    gs.zeroize();
     (fd, gd)
 }
 
@@ -1059,9 +1052,11 @@ fn solve_ntru_intermediate(
     let dlen = MAX_BL_SMALL[(depth + 1) as usize];
     let llen = MAX_BL_LARGE[depth as usize];
 
-    let (mut ft, mut gt) = make_fg(f, g, logn_top, depth, true);
-    let mut f_t = vec![0u32; n * llen];
-    let mut g_t = vec![0u32; n * llen];
+    let (ft, gt) = make_fg(f, g, logn_top, depth, true);
+    let mut ft = Zeroizing::new(ft);
+    let mut gt = Zeroizing::new(gt);
+    let mut f_t = Zeroizing::new(vec![0u32; n * llen]);
+    let mut g_t = Zeroizing::new(vec![0u32; n * llen]);
 
     for u in 0..llen {
         let p = PRIMES[u].p;
@@ -1142,9 +1137,9 @@ fn solve_ntru_intermediate(
 
     // Babai reduction
     let rlen = slen.min(10);
-    let mut rt3 = vec![0u64; n];
-    let mut rt4 = vec![0u64; n];
-    let mut rt5 = vec![0u64; hn];
+    let mut rt3 = Zeroizing::new(vec![0u64; n]);
+    let mut rt4 = Zeroizing::new(vec![0u64; n]);
+    let mut rt5 = Zeroizing::new(vec![0u64; hn]);
     poly_big_to_fp(&mut rt3, &ft, slen - rlen, rlen, slen, logn);
     poly_big_to_fp(&mut rt4, &gt, slen - rlen, rlen, slen, logn);
     let scale_fg = 31 * ((slen - rlen) as i32);
@@ -1163,9 +1158,9 @@ fn solve_ntru_intermediate(
     let mut maxbl_fg_big = 31 * (llen as i32);
     let mut scale_k = maxbl_fg_big - minbl_fg;
 
-    let mut rt1 = vec![0u64; n];
-    let mut rt2 = vec![0u64; n];
-    let mut k_poly = vec![0i32; n];
+    let mut rt1 = Zeroizing::new(vec![0u64; n]);
+    let mut rt2 = Zeroizing::new(vec![0u64; n]);
+    let mut k_poly = Zeroizing::new(vec![0i32; n]);
 
     loop {
         let rlen_fg = fg_len.min(10);
@@ -1200,10 +1195,6 @@ fn solve_ntru_intermediate(
         for u in 0..n {
             let xv = fpr_mul(rt2[u], pdc);
             if !fpr_lt(FPR_MTWO31M1, xv) || !fpr_lt(xv, FPR_PTWO31M1) {
-                ft.zeroize();
-                gt.zeroize();
-                f_t.zeroize();
-                g_t.zeroize();
                 return None;
             }
             k_poly[u] = fpr_rint(xv) as i32;
@@ -1265,10 +1256,6 @@ fn solve_ntru_intermediate(
         g_out[u * slen..u * slen + slen].copy_from_slice(&g_t[u * llen..u * llen + slen]);
     }
 
-    ft.zeroize();
-    gt.zeroize();
-    f_t.zeroize();
-    g_t.zeroize();
     Some((f_out, g_out))
 }
 
@@ -1289,8 +1276,8 @@ fn solve_ntru_binary_depth1(
     let dlen = MAX_BL_SMALL[(depth + 1) as usize];
     let llen = MAX_BL_LARGE[depth as usize];
 
-    let mut f_t = vec![0u32; n * llen];
-    let mut g_t = vec![0u32; n * llen];
+    let mut f_t = Zeroizing::new(vec![0u32; n * llen]);
+    let mut g_t = Zeroizing::new(vec![0u32; n * llen]);
     for u in 0..llen {
         let p = PRIMES[u].p;
         let p0i = modp_ninv31(p);
@@ -1304,14 +1291,14 @@ fn solve_ntru_binary_depth1(
         }
     }
 
-    let mut ft = vec![0u32; n * slen];
-    let mut gt = vec![0u32; n * slen];
+    let mut ft = Zeroizing::new(vec![0u32; n * slen]);
+    let mut gt = Zeroizing::new(vec![0u32; n * slen]);
     let mut gm = vec![0u32; n_top];
     let mut igm = vec![0u32; n_top];
-    let mut fx = vec![0u32; n_top];
-    let mut gx = vec![0u32; n_top];
-    let mut fp_buf = vec![0u32; hn];
-    let mut gp_buf = vec![0u32; hn];
+    let mut fx = Zeroizing::new(vec![0u32; n_top]);
+    let mut gx = Zeroizing::new(vec![0u32; n_top]);
+    let mut fp_buf = Zeroizing::new(vec![0u32; hn]);
+    let mut gp_buf = Zeroizing::new(vec![0u32; hn]);
 
     for u in 0..llen {
         let p = PRIMES[u].p;
@@ -1370,10 +1357,10 @@ fn solve_ntru_binary_depth1(
     zint_rebuild_crt(&mut ft, slen, slen, n, PRIMES, true);
     zint_rebuild_crt(&mut gt, slen, slen, n, PRIMES, true);
 
-    let mut rt1 = vec![0u64; n];
-    let mut rt2 = vec![0u64; n];
-    let mut rt3 = vec![0u64; n];
-    let mut rt4 = vec![0u64; n];
+    let mut rt1 = Zeroizing::new(vec![0u64; n]);
+    let mut rt2 = Zeroizing::new(vec![0u64; n]);
+    let mut rt3 = Zeroizing::new(vec![0u64; n]);
+    let mut rt4 = Zeroizing::new(vec![0u64; n]);
     poly_big_to_fp(&mut rt1, &f_t, 0, llen, llen, logn);
     poly_big_to_fp(&mut rt2, &g_t, 0, llen, llen, logn);
     poly_big_to_fp(&mut rt3, &ft, 0, slen, slen, logn);
@@ -1384,19 +1371,15 @@ fn solve_ntru_binary_depth1(
     fft(&mut rt3, logn);
     fft(&mut rt4, logn);
 
-    let mut rt5 = vec![0u64; n];
-    let mut rt6 = vec![0u64; hn];
+    let mut rt5 = Zeroizing::new(vec![0u64; n]);
+    let mut rt6 = Zeroizing::new(vec![0u64; hn]);
     poly_add_muladj_fft(&mut rt5, &rt1, &rt2, &rt3, &rt4, logn);
     poly_invnorm2_fft(&mut rt6, &rt3, &rt4, logn);
     poly_mul_autoadj_fft(&mut rt5, &rt6, logn);
     ifft(&mut rt5, logn);
 
-    for z in &mut rt5 {
+    for z in rt5.iter_mut() {
         if !fpr_lt(*z, FPR_PTWO63M1) || !fpr_lt(FPR_MTWO63M1, *z) {
-            f_t.zeroize();
-            g_t.zeroize();
-            ft.zeroize();
-            gt.zeroize();
             return None;
         }
         *z = fpr_of(fpr_rint(*z));
@@ -1417,10 +1400,6 @@ fn solve_ntru_binary_depth1(
         g_out[u] = fpr_rint(rt2[u]) as u32;
     }
 
-    f_t.zeroize();
-    g_t.zeroize();
-    ft.zeroize();
-    gt.zeroize();
     Some((f_out, g_out))
 }
 
@@ -1609,13 +1588,12 @@ fn solve_ntru(logn: u32, f_big_out: &mut [i8], f: &[i8], g: &[i8], lim: i32) -> 
         cur_g = ng0;
     }
 
-    let mut g_big_tmp = vec![0i8; n];
+    let mut g_big_tmp = Zeroizing::new(vec![0i8; n]);
     if !poly_big_to_small(f_big_out, &cur_f, lim, logn)
         || !poly_big_to_small(&mut g_big_tmp, &cur_g, lim, logn)
     {
         cur_f.zeroize();
         cur_g.zeroize();
-        g_big_tmp.zeroize();
         return false;
     }
     cur_f.zeroize();
@@ -1628,10 +1606,10 @@ fn solve_ntru(logn: u32, f_big_out: &mut [i8], f: &[i8], g: &[i8], lim: i32) -> 
     let mut igm = vec![0u32; n];
     modp_mkgm2(&mut gm, &mut igm, logn, PRIMES[0].g, p, p0i);
 
-    let mut ft = vec![0u32; n];
-    let mut gt = vec![0u32; n];
-    let mut f_big_ntt = vec![0u32; n];
-    let mut g_big_ntt = vec![0u32; n];
+    let mut ft = Zeroizing::new(vec![0u32; n]);
+    let mut gt = Zeroizing::new(vec![0u32; n]);
+    let mut f_big_ntt = Zeroizing::new(vec![0u32; n]);
+    let mut g_big_ntt = Zeroizing::new(vec![0u32; n]);
     for u in 0..n {
         ft[u] = modp_set(i32::from(f[u]), p);
         gt[u] = modp_set(i32::from(g[u]), p);
@@ -1691,9 +1669,9 @@ pub(crate) fn keygen(
     logn: u32,
 ) {
     let n = 1usize << logn;
-    let mut rt1 = vec![0u64; n];
-    let mut rt2 = vec![0u64; n];
-    let mut rt3 = vec![0u64; n >> 1];
+    let mut rt1 = Zeroizing::new(vec![0u64; n]);
+    let mut rt2 = Zeroizing::new(vec![0u64; n]);
+    let mut rt3 = Zeroizing::new(vec![0u64; n >> 1]);
 
     loop {
         poly_small_mkgauss(rng, f, logn);
@@ -1754,8 +1732,4 @@ pub(crate) fn keygen(
 
         break;
     }
-
-    rt1.zeroize();
-    rt2.zeroize();
-    rt3.zeroize();
 }

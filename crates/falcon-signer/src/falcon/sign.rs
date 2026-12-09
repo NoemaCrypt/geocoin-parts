@@ -1,7 +1,7 @@
 //! Falcon-512 dynamic FFT signature generation (`sign_dyn`) and discrete Gaussian sampler
 //! matching PQClean `falcon-512_clean` (`sign.c`, MIT license).
 
-use zeroize::Zeroize;
+use zeroize::Zeroizing;
 
 use super::common::is_short_half;
 use super::fft::{
@@ -99,6 +99,9 @@ fn sampler(spc: &mut SamplerContext, mu: Fpr, isigma: Fpr) -> i32 {
     }
 }
 
+/// Recursive Fast Fourier Sampling over a single pre-allocated `Zeroizing` scratch slice
+/// (`>= 10 * 2^logn` elements), eliminating ~6,600 per-signature heap allocations while
+/// matching PQClean `ffSampling_fft_dyntree` bit-for-bit.
 #[allow(clippy::too_many_arguments)]
 fn ff_sampling_fft_dyntree(
     spc: &mut SamplerContext,
@@ -107,6 +110,7 @@ fn ff_sampling_fft_dyntree(
     g00: &mut [Fpr],
     g01: &mut [Fpr],
     g11: &mut [Fpr],
+    scratch: &mut [Fpr],
     orig_logn: u32,
     logn: u32,
 ) {
@@ -122,71 +126,68 @@ fn ff_sampling_fft_dyntree(
 
     poly_ldl_fft(g00, g01, g11, logn);
 
-    let mut lg00 = vec![0u64; hn];
-    let mut lg01 = vec![0u64; hn];
-    poly_split_fft(&mut lg00, &mut lg01, g00, logn);
-    let mut lg11 = lg00.clone();
+    // Level frame layout: 10 * hn (= 5 * n) slots, remainder passed to child recursion.
+    //   0..hn:     lg00
+    //   hn..2hn:   lg01
+    //   2hn..3hn:  lg11
+    //   3hn..5hn:  l10 (reused as z0_0, z0_1 after tb0 update)
+    //   5hn..8hn:  rg00, rg01, rg11 (reused as z1_merged in 5hn..7hn after right subtree)
+    //   8hn..10hn: z1_0, z1_1 (reused as diff in 8hn..10hn after poly_merge_fft)
+    let (frame, rest) = scratch.split_at_mut(10 * hn);
 
-    let mut rg00 = vec![0u64; hn];
-    let mut rg01 = vec![0u64; hn];
-    poly_split_fft(&mut rg00, &mut rg01, g11, logn);
-    let mut rg11 = rg00.clone();
+    {
+        let (lg00, tail) = frame.split_at_mut(hn);
+        let (lg01, tail) = tail.split_at_mut(hn);
+        let (lg11, tail) = tail.split_at_mut(hn);
+        let (l10, tail) = tail.split_at_mut(n);
+        let (rg00, tail) = tail.split_at_mut(hn);
+        let (rg01, tail) = tail.split_at_mut(hn);
+        let (rg11, tail) = tail.split_at_mut(hn);
+        let (z1_0, z1_1) = tail.split_at_mut(hn);
 
-    let mut l10 = g01[..n].to_vec();
+        poly_split_fft(lg00, lg01, g00, logn);
+        lg11.copy_from_slice(lg00);
 
-    // Right sub-tree (t1)
-    let mut z1_0 = vec![0u64; hn];
-    let mut z1_1 = vec![0u64; hn];
-    poly_split_fft(&mut z1_0, &mut z1_1, t1, logn);
-    ff_sampling_fft_dyntree(
-        spc,
-        &mut z1_0,
-        &mut z1_1,
-        &mut rg00,
-        &mut rg01,
-        &mut rg11,
-        orig_logn,
-        logn - 1,
-    );
-    let mut z1_merged = vec![0u64; n];
-    poly_merge_fft(&mut z1_merged, &z1_0, &z1_1, logn);
+        poly_split_fft(rg00, rg01, g11, logn);
+        rg11.copy_from_slice(rg00);
 
-    // tb0 = t0 + (t1 - z1) * l10
-    let mut diff = t1[..n].to_vec();
-    poly_sub(&mut diff, &z1_merged, logn);
-    t1[..n].copy_from_slice(&z1_merged);
-    poly_mul_fft(&mut l10, &diff, logn);
-    poly_add(t0, &l10, logn);
+        l10.copy_from_slice(&g01[..n]);
 
-    // Left sub-tree (tb0)
-    let mut z0_0 = vec![0u64; hn];
-    let mut z0_1 = vec![0u64; hn];
-    poly_split_fft(&mut z0_0, &mut z0_1, t0, logn);
-    ff_sampling_fft_dyntree(
-        spc,
-        &mut z0_0,
-        &mut z0_1,
-        &mut lg00,
-        &mut lg01,
-        &mut lg11,
-        orig_logn,
-        logn - 1,
-    );
-    poly_merge_fft(t0, &z0_0, &z0_1, logn);
+        // Right sub-tree (t1)
+        poly_split_fft(z1_0, z1_1, t1, logn);
+        ff_sampling_fft_dyntree(spc, z1_0, z1_1, rg00, rg01, rg11, rest, orig_logn, logn - 1);
+    }
 
-    lg00.zeroize();
-    lg01.zeroize();
-    lg11.zeroize();
-    rg00.zeroize();
-    rg01.zeroize();
-    rg11.zeroize();
-    l10.zeroize();
-    z1_0.zeroize();
-    z1_1.zeroize();
-    z1_merged.zeroize();
-    diff.zeroize();
-    z0_0.zeroize();
-    z0_1.zeroize();
+    // Merge z1 into slots 5hn..7hn (rg00..rg01), then compute tb0 = t0 + (t1 - z1) * l10
+    {
+        let (after_lg, right_half) = frame[3 * hn..].split_at_mut(n);
+        let l10 = after_lg;
+        let (z1_merged_and_pad, z1_split) = right_half.split_at_mut(3 * hn);
+        let z1_merged = &mut z1_merged_and_pad[..n];
+        {
+            let (z1_0, z1_1) = z1_split.split_at(hn);
+            poly_merge_fft(z1_merged, z1_0, z1_1, logn);
+        }
+        let diff = z1_split;
+        diff.copy_from_slice(&t1[..n]);
+        poly_sub(diff, z1_merged, logn);
+        t1[..n].copy_from_slice(z1_merged);
+        poly_mul_fft(l10, diff, logn);
+        poly_add(t0, l10, logn);
+    }
+
+    // Left sub-tree (tb0), reusing slots 3hn..5hn as z0_0 / z0_1
+    {
+        let (lg00, tail) = frame.split_at_mut(hn);
+        let (lg01, tail) = tail.split_at_mut(hn);
+        let (lg11, tail) = tail.split_at_mut(hn);
+        let (z0_0, tail) = tail.split_at_mut(hn);
+        let (z0_1, _) = tail.split_at_mut(hn);
+
+        poly_split_fft(z0_0, z0_1, t0, logn);
+        ff_sampling_fft_dyntree(spc, z0_0, z0_1, lg00, lg01, lg11, rest, orig_logn, logn - 1);
+        poly_merge_fft(t0, z0_0, z0_1, logn);
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -202,10 +203,10 @@ fn do_sign_dyn(
 ) -> bool {
     let n = 1usize << logn;
 
-    let mut b00 = vec![0u64; n];
-    let mut b01 = vec![0u64; n];
-    let mut b10 = vec![0u64; n];
-    let mut b11 = vec![0u64; n];
+    let mut b00 = Zeroizing::new(vec![0u64; n]);
+    let mut b01 = Zeroizing::new(vec![0u64; n]);
+    let mut b10 = Zeroizing::new(vec![0u64; n]);
+    let mut b11 = Zeroizing::new(vec![0u64; n]);
 
     smallints_to_fpr(&mut b01, f, logn);
     smallints_to_fpr(&mut b00, g, logn);
@@ -219,44 +220,54 @@ fn do_sign_dyn(
     poly_neg(&mut b11, logn);
 
     // Gram matrix G = B * B*
-    let mut g00 = b00.clone();
+    let mut g00 = Zeroizing::new((*b00).clone());
     poly_mulselfadj_fft(&mut g00, logn);
-    let mut tmp = b01.clone();
+    let mut tmp = Zeroizing::new((*b01).clone());
     poly_mulselfadj_fft(&mut tmp, logn);
     poly_add(&mut g00, &tmp, logn);
 
-    let mut g01 = b00.clone();
+    let mut g01 = Zeroizing::new((*b00).clone());
     poly_muladj_fft(&mut g01, &b10, logn);
     tmp.copy_from_slice(&b01);
     poly_muladj_fft(&mut tmp, &b11, logn);
     poly_add(&mut g01, &tmp, logn);
 
-    let mut g11 = b10.clone();
+    let mut g11 = Zeroizing::new((*b10).clone());
     poly_mulselfadj_fft(&mut g11, logn);
     tmp.copy_from_slice(&b11);
     poly_mulselfadj_fft(&mut tmp, logn);
     poly_add(&mut g11, &tmp, logn);
 
     // Target vector [hm, 0] * B^{-1}
-    let mut t0 = vec![0u64; n];
+    let mut t0 = Zeroizing::new(vec![0u64; n]);
     for u in 0..n {
         t0[u] = fpr_of(i64::from(hm[u]));
     }
     fft(&mut t0, logn);
     let ni = FPR_INVERSE_OF_Q;
-    let mut t1 = t0.clone();
+    let mut t1 = Zeroizing::new((*t0).clone());
     poly_mul_fft(&mut t1, &b01, logn);
     poly_mulconst(&mut t1, fpr_neg(ni), logn);
     poly_mul_fft(&mut t0, &b11, logn);
     poly_mulconst(&mut t0, ni, logn);
 
+    // Single pre-allocated arena for the entire recursive ffSampling tree (10 * N Fpr words).
+    let mut scratch = Zeroizing::new(vec![0u64; 10 * n]);
     ff_sampling_fft_dyntree(
-        spc, &mut t0, &mut t1, &mut g00, &mut g01, &mut g11, logn, logn,
+        spc,
+        &mut t0,
+        &mut t1,
+        &mut g00,
+        &mut g01,
+        &mut g11,
+        &mut scratch,
+        logn,
+        logn,
     );
 
     // Lattice point
-    let mut tx = t0.clone();
-    let mut ty = t1.clone();
+    let mut tx = Zeroizing::new((*t0).clone());
+    let mut ty = Zeroizing::new((*t1).clone());
     poly_mul_fft(&mut tx, &b00, logn);
     poly_mul_fft(&mut ty, &b10, logn);
     poly_add(&mut tx, &ty, logn);
@@ -278,7 +289,7 @@ fn do_sign_dyn(
     }
     sqn |= (ng >> 31).wrapping_neg();
 
-    let mut s2tmp = vec![0i16; n];
+    let mut s2tmp = Zeroizing::new(vec![0i16; n]);
     for u in 0..n {
         s2tmp[u] = (-fpr_rint(t1[u])) as i16;
     }
@@ -287,21 +298,6 @@ fn do_sign_dyn(
     if ok {
         s2_out[..n].copy_from_slice(&s2tmp);
     }
-
-    b00.zeroize();
-    b01.zeroize();
-    b10.zeroize();
-    b11.zeroize();
-    g00.zeroize();
-    g01.zeroize();
-    g11.zeroize();
-    tmp.zeroize();
-    t0.zeroize();
-    t1.zeroize();
-    tx.zeroize();
-    ty.zeroize();
-    s2tmp.zeroize();
-
     ok
 }
 
