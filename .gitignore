@@ -5,7 +5,6 @@
 # Secrets, provisioning outputs, and print-run artifacts (claim codes!)
 provisioning-out/
 demo-out/
-fin-demo/
 secrets/
 secrets.tsv
 print-manifest.csv
@@ -38,10 +37,6 @@ ssh.json
 *.jsonl
 *.log
 *.pid
-spent-state.json
-custody-state.json
-seal-state.json
-anchor-state.json
 
 # OS / IDE artifacts
 .DS_Store

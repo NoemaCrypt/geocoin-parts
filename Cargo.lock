@@ -522,7 +522,6 @@ dependencies = [
 name = "geocoin-falcon-signer"
 version = "0.1.0"
 dependencies = [
- "anyhow",
  "hex",
  "rand 0.8.8",
  "ripemd",
@@ -546,7 +545,6 @@ dependencies = [
  "geocoin-parts-provisioning",
  "hex",
  "hmac",
- "http",
  "ipnet",
  "rand 0.8.8",
  "reqwest",
@@ -576,7 +574,6 @@ dependencies = [
  "geocoin-parts-labelgen",
  "geocoin-parts-provisioning",
  "hex",
- "http",
  "rand 0.8.8",
  "serde",
  "serde_json",
@@ -593,7 +590,6 @@ version = "0.1.0"
 dependencies = [
  "axum",
  "hex",
- "http",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -615,10 +611,8 @@ dependencies = [
  "csv",
  "geocoin-parts-core",
  "hex",
- "http",
  "reqwest",
  "rusqlite",
- "rust-embed",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -642,7 +636,6 @@ dependencies = [
  "flate2",
  "geocoin-parts-core",
  "qrcode",
- "serde",
  "serde_json",
  "tempfile",
  "url",
@@ -684,7 +677,6 @@ dependencies = [
  "clap",
  "geocoin-parts-core",
  "geocoin-parts-merkle",
- "hex",
  "rand 0.8.8",
  "serde_json",
  "tempfile",

@@ -13,7 +13,6 @@ name = "falcon-signer"
 path = "src/main.rs"
 
 [dependencies]
-anyhow.workspace = true
 hex.workspace = true
 rand.workspace = true
 ripemd.workspace = true

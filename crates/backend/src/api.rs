@@ -14,7 +14,7 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use geocoin_parts_core::server::{
     SecurityHeaders, check_bearer_auth, check_csrf_headers, check_loopback_host,
-    require_json_content_type,
+    require_json_content_type, serve_shared_asset,
 };
 use geocoin_parts_core::{
     Coords, DealerZone, FinanceBatchState, Hash32, ScanRecord, ScanSource, evaluate,
@@ -1348,10 +1348,7 @@ async fn handle_brand_asset(
 }
 
 async fn handle_static_asset(Path(file): Path<String>) -> Response {
-    if !is_safe_asset_path(&file) || file.contains('/') {
-        return StatusCode::NOT_FOUND.into_response();
-    }
-    serve_embedded(&format!("assets/{file}"), "public, max-age=86400")
+    serve_shared_asset(&file)
 }
 
 fn serve_embedded(path: &str, cache_control: &'static str) -> Response {

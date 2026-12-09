@@ -806,7 +806,7 @@ refresh();
 mod tests {
     use super::*;
     use axum::body::{Body, to_bytes};
-    use http::Request as HttpRequest;
+    use axum::http::Request as HttpRequest;
     use tower::ServiceExt;
 
     fn test_studio(work_dir: PathBuf) -> (Router, String) {

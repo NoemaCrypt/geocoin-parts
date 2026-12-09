@@ -16,13 +16,11 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use geocoin_parts_core::server::{
     SecurityHeaders, check_bearer_auth, check_csrf_headers, check_loopback_host,
-    require_json_content_type,
+    require_json_content_type, serve_shared_asset,
 };
 use geocoin_parts_core::{
-    CountryCode, Currency, DEFAULT_CURRENCY, Money, is_safe_asset_path, mime_for_asset_path,
-    parse_major_decimal, validate_report_filename,
+    CountryCode, Currency, DEFAULT_CURRENCY, Money, parse_major_decimal, validate_report_filename,
 };
-use rust_embed::RustEmbed;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use zeroize::Zeroizing;
@@ -37,9 +35,7 @@ const FINANCE_SECURITY_HEADERS: SecurityHeaders = SecurityHeaders::new(
     "geolocation=(), camera=(), microphone=()",
 );
 
-#[derive(RustEmbed)]
-#[folder = "web/"]
-struct FinanceWebAssets;
+const FINANCE_INDEX_HTML: &str = include_str!("../web/index.html");
 
 pub struct FinanceServerState {
     pub eng: Arc<FinanceEngine>,
@@ -932,32 +928,15 @@ async fn handle_report_file(
 }
 
 async fn handle_web_index() -> Response {
-    let Some(asset) = FinanceWebAssets::get("index.html") else {
-        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
-    };
     (
         [(header::CONTENT_TYPE, "text/html; charset=utf-8")],
-        asset.data.into_owned(),
+        FINANCE_INDEX_HTML,
     )
         .into_response()
 }
 
 async fn handle_static_asset(Path(file): Path<String>) -> Response {
-    if !is_safe_asset_path(&file) {
-        return StatusCode::NOT_FOUND.into_response();
-    }
-    let Some(asset) = FinanceWebAssets::get(&format!("assets/{file}")) else {
-        return StatusCode::NOT_FOUND.into_response();
-    };
-    let ct = mime_for_asset_path(&file);
-    (
-        [
-            (header::CONTENT_TYPE, ct),
-            (header::CACHE_CONTROL, "public, max-age=86400"),
-        ],
-        asset.data.into_owned(),
-    )
-        .into_response()
+    serve_shared_asset(&file)
 }
 
 #[cfg(test)]
@@ -967,8 +946,8 @@ mod tests {
     use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 
     use axum::body::{Body, to_bytes};
+    use axum::http::Request as HttpRequest;
     use geocoin_parts_core::server::build_loopback_allowed_hosts;
-    use http::Request as HttpRequest;
     use tower::ServiceExt;
 
     use crate::source::{BackendSource, BatchSource, DemoSource};

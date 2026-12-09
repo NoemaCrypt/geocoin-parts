@@ -8,7 +8,54 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use serde_json::json;
 
-use crate::security::verify_bearer_header;
+use crate::security::{is_safe_asset_path, mime_for_asset_path, verify_bearer_header};
+
+/// Returns the static bytes of a shared UI brand/font asset embedded once in `crates/core/assets/`.
+#[must_use]
+pub fn shared_web_asset(file: &str) -> Option<&'static [u8]> {
+    match file {
+        "geocoin-mark.png" => Some(include_bytes!("../assets/geocoin-mark.png")),
+        "jetbrains-mono-cyrillic-wght-normal.woff2" => Some(include_bytes!(
+            "../assets/jetbrains-mono-cyrillic-wght-normal.woff2"
+        )),
+        "jetbrains-mono-latin-wght-normal.woff2" => Some(include_bytes!(
+            "../assets/jetbrains-mono-latin-wght-normal.woff2"
+        )),
+        "manrope-cyrillic-wght-normal.woff2" => Some(include_bytes!(
+            "../assets/manrope-cyrillic-wght-normal.woff2"
+        )),
+        "manrope-latin-wght-normal.woff2" => {
+            Some(include_bytes!("../assets/manrope-latin-wght-normal.woff2"))
+        }
+        "oswald-cyrillic-wght-normal.woff2" => Some(include_bytes!(
+            "../assets/oswald-cyrillic-wght-normal.woff2"
+        )),
+        "oswald-latin-wght-normal.woff2" => {
+            Some(include_bytes!("../assets/oswald-latin-wght-normal.woff2"))
+        }
+        _ => None,
+    }
+}
+
+/// Serves a validated shared UI static asset from `/assets/{file}` with canonical MIME type
+/// and long-lived immutable browser caching.
+pub fn serve_shared_asset(file: &str) -> Response<Body> {
+    if !is_safe_asset_path(file) || file.contains('/') {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    let Some(bytes) = shared_web_asset(file) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let ct = mime_for_asset_path(file);
+    (
+        [
+            (header::CONTENT_TYPE, ct),
+            (header::CACHE_CONTROL, "public, max-age=86400"),
+        ],
+        bytes,
+    )
+        .into_response()
+}
 
 /// Security response header policy applied to all HTTP responses from a service.
 #[derive(Clone, Copy, Debug)]
@@ -403,5 +450,30 @@ mod tests {
             HeaderValue::from_bytes(&[0xFF, 0xFE]).unwrap(),
         );
         assert!(check_csrf_headers(&non_utf8).is_err());
+    }
+
+    #[test]
+    fn serve_shared_asset_returns_known_files_and_rejects_traversal() {
+        for name in [
+            "geocoin-mark.png",
+            "jetbrains-mono-cyrillic-wght-normal.woff2",
+            "jetbrains-mono-latin-wght-normal.woff2",
+            "manrope-cyrillic-wght-normal.woff2",
+            "manrope-latin-wght-normal.woff2",
+            "oswald-cyrillic-wght-normal.woff2",
+            "oswald-latin-wght-normal.woff2",
+        ] {
+            let resp = serve_shared_asset(name);
+            assert_eq!(resp.status(), StatusCode::OK, "asset {name}");
+            assert!(resp.headers().contains_key(header::CONTENT_TYPE));
+        }
+        assert_eq!(
+            serve_shared_asset("../Cargo.toml").status(),
+            StatusCode::NOT_FOUND
+        );
+        assert_eq!(
+            serve_shared_asset("missing.woff2").status(),
+            StatusCode::NOT_FOUND
+        );
     }
 }

@@ -210,5 +210,5 @@ bash scripts/demo-node-cycle.sh 1000
 ### Лицензия
 
 Проприетарная, все права сохранены — см. [LICENSE](LICENSE). Сторонние
-компоненты сохраняют собственные лицензии (зависимости Rust, MIT для
-GeographicLib и liboqs).
+компоненты сохраняют собственные лицензии (зависимости Rust; MIT для
+таблиц и алгоритмов PQClean Falcon-512 CLEAN, портированных в `crates/falcon-signer`).

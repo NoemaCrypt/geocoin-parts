@@ -6,9 +6,9 @@ use std::net::{IpAddr, SocketAddr};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
+use axum::http::HeaderMap;
 use geocoin_parts_core::{ScanSource, ct_eq_str};
 use hmac::{Hmac, Mac};
-use http::HeaderMap;
 use ipnet::IpNet;
 use sha2::Sha256;
 
@@ -348,7 +348,7 @@ mod tests {
         let mut non_utf8 = HeaderMap::new();
         non_utf8.insert(
             "x-forwarded-for",
-            http::HeaderValue::from_bytes(&[0xFF, 0xFE]).unwrap(),
+            axum::http::HeaderValue::from_bytes(&[0xFF, 0xFE]).unwrap(),
         );
         non_utf8.insert("x-real-ip", "8.8.8.8".parse().unwrap());
         assert_eq!(client_ip(peer, &non_utf8, &trusted), "203.0.113.9");
