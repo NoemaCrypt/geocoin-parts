@@ -2,7 +2,7 @@
 /target/
 **/*.rs.bk
 
-# Secrets, provisioning outputs, and print-run artifacts (claim codes!)
+# Secrets, provisioning outputs, print-run & temporary staging artifacts (claim codes!)
 provisioning-out/
 demo-out/
 secrets/
@@ -11,7 +11,11 @@ print-manifest.csv
 labels.pdf
 sheet-*.svg
 preview.html
+qr.svg
 **/server-upload/
+.tmp-*
+.provision-stage-*
+.provision-old-*
 
 # Node data, wallets, private keys, RPC passwords, local configs
 data/
@@ -24,36 +28,22 @@ data/
 *.p12
 *.wallet
 wallet.dat
-ssh.json
 .env
 .env.*
 
-# Databases, runtime logs, PID files, temporary state
+# Databases, runtime logs, PID files
 *.sqlite
 *.sqlite-shm
 *.sqlite-wal
-*.sqlite3
 *.db
-*.jsonl
 *.log
 *.pid
 
 # OS / IDE artifacts
 .DS_Store
+Thumbs.db
+.idea/
+.vscode/
 *.swp
 *.swo
 *~
-
-# Client proposals and pilot materials stay local
-/presentation/
-/docs/cantabria-labels/
-/docs/cantabria-qr/
-/docs/proposal-figures/
-docs/proposal/
-docs/*proposal*.md
-docs/*proposal*.pdf
-docs/*proposal*.docx
-docs/*predlozhenie*.pdf
-docs/*propuesta*.pdf
-docs/WORKING_MEMO*.md
-PROGRESS_MEMO.md
