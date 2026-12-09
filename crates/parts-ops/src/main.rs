@@ -2,20 +2,21 @@
 //! Replaces all ad-hoc `python3`, `jq`, and `sqlite3` CLI invocations in `scripts/*.sh`
 //! with a single zero-runtime-dependency binary using workspace crates and bundled SQLite.
 
-use std::fs::{self, File};
+use std::fs::File;
 use std::io::{self, BufRead, BufReader, Read};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
-use clap::{Parser, Subcommand, ValueEnum};
+use clap::{CommandFactory, FromArgMatches, Parser, Subcommand, ValueEnum};
+use geocoin_parts_core::{Money, format_money, read_secret_file};
 use rand::RngCore;
 use rand::rngs::OsRng;
-use rusqlite::{Connection, OptionalExtension};
+use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use serde_json::{Value, json};
 use zeroize::Zeroizing;
 
-const MAX_STDIN_JSON_BYTES: usize = 16 * 1024 * 1024;
+const MAX_JSON_BYTES: usize = 16 * 1024 * 1024;
 const MAX_SECRET_FILE_BYTES: usize = 64 * 1024;
 
 #[derive(Parser, Debug)]
@@ -46,7 +47,7 @@ enum Cmd {
 
     /// Extract a value, length, or first key from JSON (stdin or --file)
     JsonGet {
-        /// Dot-separated path (e.g. "contract.tranches.0.status" or "." for root)
+        /// Dot-separated path (e.g. "contract.tranches.0.status", ".contract.id", or "." for root)
         path: String,
         /// Optional literal final map key (for keys containing dots/colons, e.g. "bonus:accrued:x|EUR")
         #[arg(long)]
@@ -77,7 +78,7 @@ enum Cmd {
     /// Validate a JSON-RPC response on stdin has null/absent error and non-null result
     RpcCheck,
 
-    /// Build a JSON-RPC 2.0 request safely, reading sensitive params from files (never argv)
+    /// Build a JSON-RPC 2.0 request safely, reading sensitive params from files in exact CLI order
     RpcReq {
         /// JSON-RPC method name
         method: String,
@@ -115,7 +116,7 @@ enum Cmd {
         db: PathBuf,
     },
 
-    /// Query anchor_state and pending_anchor_events in backend SQLite DB
+    /// Query anchor_state and pending_anchor_events in backend SQLite DB (read-only)
     DbAnchorStatus {
         /// Path to backend SQLite database
         #[arg(long)]
@@ -126,9 +127,39 @@ enum Cmd {
     },
 }
 
+enum OrderedRpcParam {
+    Plain(String),
+    File(PathBuf),
+}
+
+fn extract_ordered_rpc_params(matches: &clap::ArgMatches) -> Vec<OrderedRpcParam> {
+    let mut indexed: Vec<(usize, OrderedRpcParam)> = Vec::new();
+    if let Some(("rpc-req", sub)) = matches.subcommand() {
+        if let (Some(idxs), Some(vals)) =
+            (sub.indices_of("params"), sub.get_many::<String>("params"))
+        {
+            for (idx, val) in idxs.zip(vals) {
+                indexed.push((idx, OrderedRpcParam::Plain(val.clone())));
+            }
+        }
+        if let (Some(idxs), Some(vals)) = (
+            sub.indices_of("param_files"),
+            sub.get_many::<PathBuf>("param_files"),
+        ) {
+            for (idx, val) in idxs.zip(vals) {
+                indexed.push((idx, OrderedRpcParam::File(val.clone())));
+            }
+        }
+    }
+    indexed.sort_by_key(|(idx, _)| *idx);
+    indexed.into_iter().map(|(_, p)| p).collect()
+}
+
 #[tokio::main]
 async fn main() -> Result<()> {
-    let cli = Cli::parse();
+    let matches = Cli::command().get_matches();
+    let ordered_rpc = extract_ordered_rpc_params(&matches);
+    let cli = Cli::from_arg_matches(&matches)?;
     match cli.cmd {
         Cmd::Token { bytes } => cmd_token(bytes),
         Cmd::JsonGet {
@@ -141,22 +172,18 @@ async fn main() -> Result<()> {
         } => cmd_json_get(
             &path,
             key.as_deref(),
-            file.as_ref(),
+            file.as_deref(),
             default.as_deref(),
             len,
             first_key,
         ),
         Cmd::JsonPretty => cmd_json_pretty(),
         Cmd::FmtMinor { minor } => {
-            println!("{}", format_minor_ru(minor));
+            println!("{}", format_money(Money(minor)));
             Ok(())
         }
         Cmd::RpcCheck => cmd_rpc_check(),
-        Cmd::RpcReq {
-            method,
-            params,
-            param_files,
-        } => cmd_rpc_req(&method, &params, &param_files),
+        Cmd::RpcReq { method, .. } => cmd_rpc_req(&method, &ordered_rpc),
         Cmd::RpcPrivkey => cmd_rpc_privkey(),
         Cmd::RedeemSlice {
             url,
@@ -169,22 +196,25 @@ async fn main() -> Result<()> {
     }
 }
 
-fn read_stdin_bounded(max_bytes: usize) -> Result<Vec<u8>> {
+fn read_bounded<R: Read>(reader: R, max_bytes: usize, label: &str) -> Result<Vec<u8>> {
     let mut buf = Vec::new();
-    io::stdin()
-        .take((max_bytes + 1) as u64)
+    reader
+        .take((max_bytes as u64).saturating_add(1))
         .read_to_end(&mut buf)
-        .context("read stdin")?;
+        .with_context(|| format!("read {label}"))?;
     if buf.len() > max_bytes {
-        bail!("stdin exceeds {max_bytes} bytes");
+        bail!("{label} exceeds {max_bytes} bytes");
     }
     Ok(buf)
 }
 
-fn read_json_input(file: Option<&PathBuf>) -> Result<Value> {
+fn read_json_input(file: Option<&Path>) -> Result<Value> {
     let raw = match file {
-        Some(p) => fs::read(p).with_context(|| format!("read {}", p.display()))?,
-        None => read_stdin_bounded(MAX_STDIN_JSON_BYTES)?,
+        Some(p) => {
+            let f = File::open(p).with_context(|| format!("open {}", p.display()))?;
+            read_bounded(f, MAX_JSON_BYTES, &p.display().to_string())?
+        }
+        None => read_bounded(io::stdin(), MAX_JSON_BYTES, "stdin")?,
     };
     serde_json::from_slice(&raw).context("parse JSON")
 }
@@ -206,8 +236,9 @@ fn resolve_json_path<'a>(
     literal_key: Option<&str>,
 ) -> Option<&'a Value> {
     let mut cur = root;
-    if !path.is_empty() && path != "." {
-        for seg in path.split('.') {
+    let normalized = path.strip_prefix('.').unwrap_or(path);
+    if !normalized.is_empty() {
+        for seg in normalized.split('.') {
             if let Some(arr) = cur.as_array() {
                 let idx: usize = seg.parse().ok()?;
                 cur = arr.get(idx)?;
@@ -235,7 +266,7 @@ fn format_json_value(v: &Value) -> String {
 fn cmd_json_get(
     path: &str,
     literal_key: Option<&str>,
-    file: Option<&PathBuf>,
+    file: Option<&Path>,
     default: Option<&str>,
     len_mode: bool,
     first_key_mode: bool,
@@ -303,27 +334,6 @@ fn cmd_json_pretty() -> Result<()> {
     Ok(())
 }
 
-fn format_minor_ru(minor: i64) -> String {
-    let neg = minor < 0;
-    let abs = minor.unsigned_abs();
-    let major = abs / 100;
-    let frac = abs % 100;
-    let digits = major.to_string();
-    let mut grouped = String::with_capacity(digits.len() + digits.len() / 3);
-    for (idx, ch) in digits.chars().rev().enumerate() {
-        if idx > 0 && idx % 3 == 0 {
-            grouped.push(' ');
-        }
-        grouped.push(ch);
-    }
-    let grouped_fwd: String = grouped.chars().rev().collect();
-    if neg {
-        format!("-{grouped_fwd},{frac:02}")
-    } else {
-        format!("{grouped_fwd},{frac:02}")
-    }
-}
-
 fn cmd_rpc_check() -> Result<()> {
     let val = read_json_input(None)?;
     let err = val.get("error");
@@ -338,25 +348,17 @@ fn cmd_rpc_check() -> Result<()> {
     }
 }
 
-fn cmd_rpc_req(method: &str, params: &[String], param_files: &[PathBuf]) -> Result<()> {
-    let mut all_params: Vec<Value> = params.iter().map(|s| Value::String(s.clone())).collect();
-    let mut secret_bufs: Vec<Zeroizing<String>> = Vec::with_capacity(param_files.len());
-    for pf in param_files {
-        let f = File::open(pf).with_context(|| format!("open {}", pf.display()))?;
-        let mut raw = Zeroizing::new(Vec::new());
-        f.take((MAX_SECRET_FILE_BYTES + 1) as u64)
-            .read_to_end(&mut raw)
-            .with_context(|| format!("read {}", pf.display()))?;
-        if raw.len() > MAX_SECRET_FILE_BYTES {
-            bail!("param file {} exceeds size limit", pf.display());
+fn build_rpc_request_json(method: &str, ordered: &[OrderedRpcParam]) -> Result<Zeroizing<String>> {
+    let mut all_params: Vec<Value> = Vec::with_capacity(ordered.len());
+    for item in ordered {
+        match item {
+            OrderedRpcParam::Plain(s) => all_params.push(Value::String(s.clone())),
+            OrderedRpcParam::File(pf) => {
+                let val = read_secret_file(pf, MAX_SECRET_FILE_BYTES)
+                    .with_context(|| format!("read param file {}", pf.display()))?;
+                all_params.push(Value::String(val.as_str().to_string()));
+            }
         }
-        let s = Zeroizing::new(
-            String::from_utf8(std::mem::take(&mut *raw))
-                .with_context(|| format!("{} is not valid UTF-8", pf.display()))?,
-        );
-        let trimmed = Zeroizing::new(s.trim().to_string());
-        all_params.push(Value::String(trimmed.as_str().to_string()));
-        secret_bufs.push(trimmed);
     }
     let req = json!({
         "jsonrpc": "2.0",
@@ -364,14 +366,17 @@ fn cmd_rpc_req(method: &str, params: &[String], param_files: &[PathBuf]) -> Resu
         "method": method,
         "params": all_params,
     });
-    let serialized = Zeroizing::new(serde_json::to_string(&req)?);
+    Ok(Zeroizing::new(serde_json::to_string(&req)?))
+}
+
+fn cmd_rpc_req(method: &str, ordered: &[OrderedRpcParam]) -> Result<()> {
+    let serialized = build_rpc_request_json(method, ordered)?;
     println!("{}", serialized.as_str());
-    drop(secret_bufs);
     Ok(())
 }
 
 fn cmd_rpc_privkey() -> Result<()> {
-    let raw = Zeroizing::new(read_stdin_bounded(MAX_SECRET_FILE_BYTES)?);
+    let raw = Zeroizing::new(read_bounded(io::stdin(), MAX_SECRET_FILE_BYTES, "stdin")?);
     let val: Value = serde_json::from_slice(&raw).context("parse dumpprivkey response")?;
     if let Some(err) = val.get("error").filter(|v| !v.is_null()) {
         bail!("dumpprivkey RPC error: {err}");
@@ -390,15 +395,19 @@ fn cmd_rpc_privkey() -> Result<()> {
 
 async fn cmd_redeem_slice(
     base_url: &str,
-    secrets_path: &PathBuf,
+    secrets_path: &Path,
     start: usize,
     count: usize,
 ) -> Result<()> {
+    let end = start.saturating_add(count);
     let f = File::open(secrets_path).with_context(|| format!("open {}", secrets_path.display()))?;
     let reader = BufReader::new(f);
-    let mut rows: Vec<(String, Zeroizing<String>)> = Vec::new();
+
+    // Stream secrets.tsv keeping ONLY the requested [start, end) slice in memory.
+    let mut slice_rows: Vec<(String, Zeroizing<String>)> = Vec::with_capacity(count);
+    let mut data_idx: usize = 0;
     for line_res in reader.lines() {
-        let line = line_res?;
+        let line = Zeroizing::new(line_res?);
         let trimmed = line.trim();
         if trimmed.is_empty() {
             continue;
@@ -413,25 +422,31 @@ async fn cmd_redeem_slice(
         if u == "unit_id_hex" {
             continue;
         }
-        rows.push((u.to_string(), Zeroizing::new(c.to_string())));
+        if data_idx >= start && data_idx < end {
+            slice_rows.push((u.to_string(), Zeroizing::new(c.to_string())));
+        }
+        data_idx += 1;
+        if data_idx >= end {
+            break;
+        }
     }
-    let end = start.saturating_add(count);
-    if end > rows.len() {
+    if slice_rows.len() < count {
         bail!(
-            "requested slice {start}..{end} exceeds {} units in {}",
-            rows.len(),
+            "requested slice {start}..{end} exceeds {} units available in {}",
+            data_idx,
             secrets_path.display()
         );
     }
 
     let endpoint = format!("{}/api/redeem", base_url.trim_end_matches('/'));
     let client = reqwest::Client::builder()
+        .connect_timeout(Duration::from_secs(5))
         .timeout(Duration::from_secs(10))
         .redirect(reqwest::redirect::Policy::none())
         .build()?;
 
     let mut ok_count: usize = 0;
-    for (unit_id, claim_code) in &rows[start..end] {
+    for (unit_id, claim_code) in &slice_rows {
         let payload = Zeroizing::new(serde_json::to_string(&json!({
             "unit_id": unit_id,
             "claim_code": claim_code.as_str(),
@@ -444,10 +459,14 @@ async fn cmd_redeem_slice(
             .await
             .with_context(|| format!("POST {endpoint} for {unit_id}"))?;
         let status = resp.status();
-        let body: Value = resp
-            .json()
+        let raw_body = resp
+            .text()
             .await
-            .with_context(|| format!("decode redeem response (HTTP {status}) for {unit_id}"))?;
+            .with_context(|| format!("read redeem response (HTTP {status}) for {unit_id}"))?;
+        let body: Value = serde_json::from_str(&raw_body).with_context(|| {
+            let preview: String = raw_body.chars().take(200).collect();
+            format!("non-JSON redeem response (HTTP {status}) for {unit_id}: {preview:?}")
+        })?;
         if !status.is_success() || body.get("ok").and_then(Value::as_bool) != Some(true) {
             bail!("redeem failed for {unit_id} (HTTP {status}): {body}");
         }
@@ -462,7 +481,7 @@ async fn cmd_redeem_slice(
     Ok(())
 }
 
-fn cmd_db_reset_demo(db: &PathBuf) -> Result<()> {
+fn cmd_db_reset_demo(db: &Path) -> Result<()> {
     if !db.exists() {
         return Ok(());
     }
@@ -481,8 +500,12 @@ fn cmd_db_reset_demo(db: &PathBuf) -> Result<()> {
     Ok(())
 }
 
-fn cmd_db_anchor_status(db: &PathBuf, field: AnchorField) -> Result<()> {
-    let conn = Connection::open(db).with_context(|| format!("open {}", db.display()))?;
+fn cmd_db_anchor_status(db: &Path, field: AnchorField) -> Result<()> {
+    let conn = Connection::open_with_flags(
+        db,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )
+    .with_context(|| format!("open {} (read-only)", db.display()))?;
     conn.busy_timeout(Duration::from_secs(5))?;
 
     #[allow(clippy::type_complexity)]
@@ -560,7 +583,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn json_path_resolution_handles_nested_arrays_and_literal_keys() {
+    fn json_path_resolution_handles_nested_arrays_leading_dot_and_literal_keys() {
         let doc = json!({
             "contract": {
                 "tranches": [
@@ -574,6 +597,12 @@ mod tests {
         });
         assert_eq!(
             resolve_json_path(&doc, "contract.tranches.0.status", None)
+                .map(format_json_value)
+                .as_deref(),
+            Some("payable")
+        );
+        assert_eq!(
+            resolve_json_path(&doc, ".contract.tranches.0.status", None)
                 .map(format_json_value)
                 .as_deref(),
             Some("payable")
@@ -593,17 +622,38 @@ mod tests {
     }
 
     #[test]
-    fn format_minor_ru_formats_exact_amounts() {
-        assert_eq!(format_minor_ru(0), "0,00");
-        assert_eq!(format_minor_ru(720_000), "7 200,00");
-        assert_eq!(format_minor_ru(4_800_000), "48 000,00");
-        assert_eq!(format_minor_ru(-123_456), "-1 234,56");
+    fn rpc_req_preserves_interleaved_param_and_param_file_order() {
+        let tmp = tempfile::tempdir().unwrap();
+        let pf = tmp.path().join("secret.txt");
+        std::fs::write(&pf, "  s3cr3t  \n").unwrap();
+
+        let matches = Cli::command()
+            .try_get_matches_from([
+                "parts-ops",
+                "rpc-req",
+                "customrpc",
+                "--param-file",
+                pf.to_str().unwrap(),
+                "--param",
+                "second",
+                "--param",
+                "third",
+            ])
+            .unwrap();
+        let ordered = extract_ordered_rpc_params(&matches);
+        let raw = build_rpc_request_json("customrpc", &ordered).unwrap();
+        let parsed: Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(parsed["params"], json!(["s3cr3t", "second", "third"]));
     }
 
     #[test]
     fn db_anchor_and_reset_work_with_bundled_sqlite() {
         let tmp = tempfile::tempdir().unwrap();
         let db = tmp.path().join("backend.sqlite");
+        // Read-only status on nonexistent DB must fail cleanly without creating a file!
+        assert!(cmd_db_anchor_status(&db, AnchorField::Status).is_err());
+        assert!(!db.exists());
+
         let conn = Connection::open(&db).unwrap();
         conn.execute_batch(
             "CREATE TABLE anchor_state (

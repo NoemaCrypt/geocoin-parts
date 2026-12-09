@@ -11,7 +11,7 @@ use anyhow::{Context, Result, bail};
 use clap::{Parser, ValueEnum};
 use geocoin_parts_core::atomic_write_file;
 use qrcode::{Color, EcLevel, QrCode};
-use zeroize::Zeroizing;
+use zeroize::{Zeroize, Zeroizing};
 
 const MAX_PAYLOAD_BYTES: usize = 8 * 1024;
 
@@ -82,7 +82,7 @@ struct Args {
     #[arg(long = "style", value_enum, default_value_t = StyleName::Light)]
     style: StyleName,
 
-    /// Include center emblem cutout (automatically disabled on Version-1 21x21 codes to preserve scannability)
+    /// Include center emblem cutout (automatically disabled on small QR versions to preserve scannability)
     #[arg(long = "logo", default_value_t = true, action = clap::ArgAction::Set)]
     logo: bool,
 
@@ -90,7 +90,7 @@ struct Args {
     #[arg(long = "quiet", default_value_t = 4)]
     quiet: usize,
 
-    /// Write file with 0600 permissions and omit URL from logs (for sensitive payloads)
+    /// Write file with 0600 permissions and omit URL from logs (automatically enabled for --stdin / --url-file)
     #[arg(long = "private", default_value_t = false)]
     private: bool,
 }
@@ -100,6 +100,7 @@ fn main() -> Result<()> {
     if !(4..=64).contains(&args.quiet) {
         bail!("--quiet must be within 4..=64 (ISO/IEC 18004 minimum is 4)");
     }
+    let is_private = args.private || args.stdin || args.url_file.is_some();
     let payload = load_payload(&args)?;
     if payload.is_empty() {
         bail!("QR payload must not be empty");
@@ -112,12 +113,17 @@ fn main() -> Result<()> {
         .map(|y| (0..n).map(|x| qr[(x, y)] == Color::Dark).collect())
         .collect();
 
-    let svg = render_svg(&matrix, args.style.palette(), args.logo, args.quiet);
-    let mode = if args.private { 0o600 } else { 0o644 };
+    let svg = Zeroizing::new(render_svg(
+        &matrix,
+        args.style.palette(),
+        args.logo,
+        args.quiet,
+    ));
+    let mode = if is_private { 0o600 } else { 0o644 };
     atomic_write_file(&args.out, svg.as_bytes(), mode)
         .with_context(|| format!("write {}", args.out.display()))?;
 
-    if args.private {
+    if is_private {
         eprintln!("[redacted]: {n}x{n} modules -> {}", args.out.display());
     } else {
         eprintln!(
@@ -127,6 +133,17 @@ fn main() -> Result<()> {
         );
     }
     Ok(())
+}
+
+fn utf8_zeroizing(raw: Vec<u8>, label: &str) -> Result<Zeroizing<String>> {
+    match String::from_utf8(raw) {
+        Ok(s) => Ok(Zeroizing::new(strip_single_newline(s))),
+        Err(err) => {
+            let mut bytes = err.into_bytes();
+            bytes.zeroize();
+            bail!("{label} must be valid UTF-8")
+        }
+    }
 }
 
 fn load_payload(args: &Args) -> Result<Zeroizing<String>> {
@@ -139,9 +156,7 @@ fn load_payload(args: &Args) -> Result<Zeroizing<String>> {
         if buf.len() > MAX_PAYLOAD_BYTES {
             bail!("QR payload exceeds {MAX_PAYLOAD_BYTES} bytes");
         }
-        let s = String::from_utf8(std::mem::take(&mut *buf))
-            .context("QR payload on stdin must be valid UTF-8")?;
-        return Ok(Zeroizing::new(strip_single_newline(s)));
+        return utf8_zeroizing(std::mem::take(&mut *buf), "QR payload on stdin");
     }
     if let Some(ref path) = args.url_file {
         let f = File::open(path).with_context(|| format!("open {}", path.display()))?;
@@ -152,9 +167,7 @@ fn load_payload(args: &Args) -> Result<Zeroizing<String>> {
         if buf.len() > MAX_PAYLOAD_BYTES {
             bail!("QR payload file exceeds {MAX_PAYLOAD_BYTES} bytes");
         }
-        let s = String::from_utf8(std::mem::take(&mut *buf))
-            .with_context(|| format!("{} must be valid UTF-8", path.display()))?;
-        return Ok(Zeroizing::new(strip_single_newline(s)));
+        return utf8_zeroizing(std::mem::take(&mut *buf), &path.display().to_string());
     }
     if let Some(ref u) = args.url {
         if args.private {
@@ -178,20 +191,17 @@ fn strip_single_newline(mut s: String) -> String {
 }
 
 /// Computes center cutout width (~18% of matrix side), matching parity of `n`.
-/// Returns `0` for Version-1 QR (`n <= 21`) because a 7x7 cutout destroys format
-/// info and exceeds Level-H error correction capacity.
+/// Returns `0` whenever proportional cutout would be `< 7` modules (Versions 1–3)
+/// instead of inflating it to 7x7, preserving Level-H scannability on compact codes.
 fn knockout_size(n: usize, logo: bool) -> usize {
-    if !logo || n <= 21 {
+    if !logo || n <= 25 {
         return 0;
     }
     let mut k = (n * 18 + 50) / 100;
-    if k < 7 {
-        k = 7;
-    }
     if k % 2 != n % 2 {
         k += 1;
     }
-    if n.saturating_sub(k) < 14 {
+    if k < 7 || n.saturating_sub(k) < 14 {
         return 0;
     }
     k
@@ -284,13 +294,12 @@ fn emblem_svg(cx: f64, cy: f64, r: f64, color: &str) -> String {
 
 fn render_svg(m: &[Vec<bool>], st: Palette, logo: bool, quiet: usize) -> String {
     let n = m.len();
-    const PAD: usize = 2;
-    let total = n + 2 * (quiet + PAD);
+    let total = n + 2 * quiet;
     let grad = !st.fg2.is_empty() && st.fg2 != st.fg;
     let ko = knockout_size(n, logo);
     let kox = (n - ko) / 2;
 
-    let mut b = String::with_capacity(n * n * 48);
+    let mut b = String::with_capacity(n * n * 36);
     let _ = writeln!(
         b,
         "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 {total} {total}\" width=\"1024\" height=\"1024\" role=\"img\" aria-label=\"Verification QR\">"
@@ -315,7 +324,8 @@ fn render_svg(m: &[Vec<bool>], st: Palette, logo: bool, quiet: usize) -> String 
         );
     }
 
-    let o = (quiet + PAD) as f64;
+    let o = quiet as f64;
+    let _ = writeln!(b, "<g fill=\"{fill}\">");
     for (y, row) in m.iter().enumerate() {
         for (x, &dark) in row.iter().enumerate() {
             if !dark || finder_at(n, x, y) {
@@ -326,7 +336,7 @@ fn render_svg(m: &[Vec<bool>], st: Palette, logo: bool, quiet: usize) -> String 
             }
             let _ = writeln!(
                 b,
-                "<rect x=\"{}\" y=\"{}\" width=\"0.88\" height=\"0.88\" rx=\"0.36\" fill=\"{fill}\"/>",
+                "<rect x=\"{}\" y=\"{}\" width=\"0.88\" height=\"0.88\" rx=\"0.36\"/>",
                 fmt_num(o + x as f64 + 0.06),
                 fmt_num(o + y as f64 + 0.06),
             );
@@ -338,16 +348,17 @@ fn render_svg(m: &[Vec<bool>], st: Palette, logo: bool, quiet: usize) -> String 
         let y = o + ey as f64;
         let _ = writeln!(
             b,
-            "<path fill=\"{fill}\" fill-rule=\"evenodd\" d=\"{}\"/>",
+            "<path fill-rule=\"evenodd\" d=\"{}\"/>",
             ring_path(x, y, 7.0, 5.0, 1.9)
         );
         let _ = writeln!(
             b,
-            "<rect x=\"{}\" y=\"{}\" width=\"3\" height=\"3\" rx=\"1.05\" fill=\"{fill}\"/>",
+            "<rect x=\"{}\" y=\"{}\" width=\"3\" height=\"3\" rx=\"1.05\"/>",
             fmt_num(x + 2.0),
             fmt_num(y + 2.0),
         );
     }
+    b.push_str("</g>\n");
 
     if ko > 0 {
         let x = o + kox as f64;
@@ -373,15 +384,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn knockout_size_proportional_and_disables_version_1() {
-        assert_eq!(knockout_size(21, true), 0); // Version-1 stays scannable
-        assert_eq!(knockout_size(25, true), 7);
+    fn knockout_size_proportional_and_disables_small_versions() {
+        assert_eq!(knockout_size(21, true), 0); // Version 1 stays scannable
+        assert_eq!(knockout_size(25, true), 0); // Version 2 avoids oversized 7x7 cutout
+        assert_eq!(knockout_size(29, true), 0); // Version 3 (18% = 5 < 7) stays cutout-free
+        assert_eq!(knockout_size(33, true), 7); // Version 4 (18% = 6 -> parity 7)
         assert_eq!(knockout_size(49, true), 9); // 49 * 0.18 = 8.82 -> 9 (matches odd parity)
         assert_eq!(knockout_size(49, false), 0);
     }
 
     #[test]
-    fn render_uses_user_space_gradient() {
+    fn render_uses_user_space_gradient_grouped_fill_and_exact_quiet_zone() {
         let qr = QrCode::with_error_correction_level(b"https://check.geocoin.network", EcLevel::H)
             .expect("qr");
         let n = qr.width();
@@ -390,5 +403,7 @@ mod tests {
             .collect();
         let svg = render_svg(&m, StyleName::Light.palette(), true, 4);
         assert!(svg.contains("gradientUnits=\"userSpaceOnUse\""));
+        assert!(svg.contains("<g fill=\"url(#fg)\">"));
+        assert!(svg.contains(&format!("viewBox=\"0 0 {} {}\"", n + 8, n + 8)));
     }
 }

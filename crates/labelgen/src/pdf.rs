@@ -10,13 +10,13 @@
 //!   and cleanly transliterates Cyrillic to ASCII instead of emitting `???`.
 //! - `save_state()` / `restore_state()` (`q`/`Q`) resets cached color tracking cleanly.
 
-use std::f64::consts::PI;
 use std::fmt::Write as _;
 use std::io::Write as _;
 
 use anyhow::{Context, Result, bail};
 use flate2::Compression;
 use flate2::write::ZlibEncoder;
+use zeroize::Zeroize;
 
 use crate::sheet::{A4_H, A4_W, mm};
 
@@ -52,6 +52,7 @@ impl PdfWriter {
         let mut enc = ZlibEncoder::new(Vec::new(), Compression::default());
         enc.write_all(c.buf.as_bytes())
             .context("compress PDF page stream")?;
+        c.buf.zeroize();
         let compressed = enc.finish().context("finish PDF page compression")?;
         self.pages.push(compressed);
         Ok(())
@@ -311,50 +312,6 @@ impl PdfContent {
         self
     }
 
-    pub fn arc(
-        &mut self,
-        cx_mm: f64,
-        cy_mm: f64,
-        r_mm: f64,
-        start_deg: f64,
-        end_deg: f64,
-    ) -> &mut Self {
-        self.ensure_color();
-        let cx = mm(cx_mm);
-        let cy = mm(cy_mm);
-        let r = mm(r_mm);
-        let total = (end_deg - start_deg).abs();
-        let steps = (total / 90.0).ceil().max(1.0) as usize;
-        let step_rad = (end_deg - start_deg) * PI / 180.0 / steps as f64;
-        let k = 4.0 / 3.0 * (step_rad / 4.0).tan();
-
-        let a0 = start_deg * PI / 180.0;
-        let _ = writeln!(
-            self.buf,
-            "1 J {:.3} {:.3} m",
-            cx + r * a0.cos(),
-            cy + r * a0.sin()
-        );
-        for i in 0..steps {
-            let t1 = a0 + i as f64 * step_rad;
-            let t2 = t1 + step_rad;
-            let (s1, c1) = t1.sin_cos();
-            let (s2, c2) = t2.sin_cos();
-            let _ = writeln!(
-                self.buf,
-                "{:.3} {:.3} {:.3} {:.3} {:.3} {:.3} c",
-                cx + r * (c1 - k * s1),
-                cy + r * (s1 + k * c1),
-                cx + r * (c2 + k * s2),
-                cy + r * (s2 - k * c2),
-                cx + r * c2,
-                cy + r * s2,
-            );
-        }
-        self.buf.push_str("S\n");
-        self
-    }
-
     /// Renders an absolute SVG path string (`M`/`L`/`H`/`V`/`C`/`Z`) filled with
     /// even-odd rule (`f*`) so compound paths with counter-holes render accurately.
     #[allow(clippy::too_many_arguments)]
@@ -368,6 +325,9 @@ impl PdfContent {
         sys_w: f64,
         sys_h: f64,
     ) -> &mut Self {
+        if sys_w <= 0.0 || sys_h <= 0.0 || !sys_w.is_finite() || !sys_h.is_finite() {
+            return self;
+        }
         self.ensure_color();
         let sx = w_mm / sys_w;
         let sy = h_mm / sys_h;

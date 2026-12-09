@@ -4,6 +4,7 @@ use std::fmt::Write as _;
 
 use anyhow::{Context, Result, bail};
 use qrcode::{Color, EcLevel, QrCode};
+use zeroize::Zeroizing;
 
 use crate::brands::Brand;
 use crate::logo_cantabria::{
@@ -28,11 +29,11 @@ pub const GAP_Y: f64 = 2.5;
 #[derive(Clone, Debug)]
 pub struct Label {
     pub unit_id: String,
-    pub claim_code: String,
+    pub claim_code: Zeroizing<String>,
     pub batch_name: String,
     pub serial: String,
     pub public_url: String,
-    pub redeem_url: String,
+    pub redeem_url: Zeroizing<String>,
     pub item: String,
     pub issue_address: String,
     pub recipient_name: String,
@@ -122,9 +123,15 @@ fn auto_size(raw_text: &str, base: f64, max_mm: f64, per_char: f64) -> f64 {
     fit.min(base)
 }
 
-fn svg_text_len(raw_text: &str, size: f64, max_mm: f64) -> f64 {
+/// Emits `textLength` ONLY when the estimated rendered width would exceed `max_mm`,
+/// avoiding artificial stretching/compression of normal short strings.
+fn svg_overflow_attr(raw_text: &str, size: f64, max_mm: f64, mode: &str) -> String {
     let natural = raw_text.chars().count() as f64 * size * 0.58;
-    natural.min(max_mm)
+    if natural > max_mm && max_mm > 0.0 {
+        format!(" textLength=\"{max_mm:.1}\" lengthAdjust=\"{mode}\"")
+    } else {
+        String::new()
+    }
 }
 
 fn encode_qr(data: &str, with_logo: bool) -> Result<QrCode> {
@@ -226,24 +233,24 @@ fn draw_label_svg(b: &mut String, l: &Label, x: f64, y: f64, br: &Brand) -> Resu
         );
     } else {
         let name_size = auto_size(br.name, 3.9, LABEL_W * 0.5, 0.62);
+        let fit = svg_overflow_attr(br.name, name_size, LABEL_W * 0.5, "spacing");
         let _ = write!(
             b,
-            "<text x=\"{:.1}\" y=\"{:.1}\" font-size=\"{name_size:.2}\" font-weight=\"bold\" letter-spacing=\"0.45\" font-family=\"sans-serif\" fill=\"#fff\" textLength=\"{:.1}\" lengthAdjust=\"spacing\">{}</text>",
+            "<text x=\"{:.1}\" y=\"{:.1}\" font-size=\"{name_size:.2}\" font-weight=\"bold\" letter-spacing=\"0.45\" font-family=\"sans-serif\" fill=\"#fff\"{fit}>{}</text>",
             x + 3.0,
             y + 6.0,
-            svg_text_len(br.name, name_size, LABEL_W * 0.5),
             svg_esc(br.name)
         );
     }
 
     if !br.line.is_empty() {
         let line_size = auto_size(br.line, 2.0, LABEL_W * 0.42, 0.55);
+        let fit = svg_overflow_attr(br.line, line_size, LABEL_W * 0.42, "spacing");
         let _ = write!(
             b,
-            "<text x=\"{:.1}\" y=\"{:.1}\" font-size=\"{line_size:.2}\" letter-spacing=\"0.2\" font-family=\"sans-serif\" fill=\"#e8f4f7\" text-anchor=\"end\" textLength=\"{:.1}\" lengthAdjust=\"spacing\">{}</text>",
+            "<text x=\"{:.1}\" y=\"{:.1}\" font-size=\"{line_size:.2}\" letter-spacing=\"0.2\" font-family=\"sans-serif\" fill=\"#e8f4f7\" text-anchor=\"end\"{fit}>{}</text>",
             x + LABEL_W - 2.5,
             y + 5.9,
-            svg_text_len(br.line, line_size, LABEL_W * 0.42),
             svg_esc(br.line)
         );
     }
@@ -254,21 +261,26 @@ fn draw_label_svg(b: &mut String, l: &Label, x: f64, y: f64, br: &Brand) -> Resu
         l.item.as_str()
     };
     let title_size = auto_size(title, 3.6, LABEL_W - 6.0, 0.56);
+    let title_fit = svg_overflow_attr(title, title_size, LABEL_W - 6.0, "spacingAndGlyphs");
     let _ = write!(
         b,
-        "<text x=\"{:.1}\" y=\"{:.1}\" font-size=\"{title_size:.2}\" font-weight=\"bold\" font-family=\"sans-serif\" fill=\"{dark}\" textLength=\"{:.1}\" lengthAdjust=\"spacingAndGlyphs\">{}</text>",
+        "<text x=\"{:.1}\" y=\"{:.1}\" font-size=\"{title_size:.2}\" font-weight=\"bold\" font-family=\"sans-serif\" fill=\"{dark}\"{title_fit}>{}</text>",
         x + 3.0,
         y + 14.6,
-        svg_text_len(title, title_size, LABEL_W - 6.0),
         svg_esc(title)
     );
     let hint_size = auto_size(br.texts.verify_hint, 2.3, LABEL_W - 6.0, 0.52);
+    let hint_fit = svg_overflow_attr(
+        br.texts.verify_hint,
+        hint_size,
+        LABEL_W - 6.0,
+        "spacingAndGlyphs",
+    );
     let _ = write!(
         b,
-        "<text x=\"{:.1}\" y=\"{:.1}\" font-size=\"{hint_size:.2}\" font-family=\"sans-serif\" fill=\"#5a6f78\" textLength=\"{:.1}\" lengthAdjust=\"spacingAndGlyphs\">{}</text>",
+        "<text x=\"{:.1}\" y=\"{:.1}\" font-size=\"{hint_size:.2}\" font-family=\"sans-serif\" fill=\"#5a6f78\"{hint_fit}>{}</text>",
         x + 3.0,
         y + 18.4,
-        svg_text_len(br.texts.verify_hint, hint_size, LABEL_W - 6.0),
         svg_esc(br.texts.verify_hint)
     );
     let meta_line = format!("batch {} · unit {}…", l.batch_name, l.serial);
@@ -312,11 +324,11 @@ fn draw_label_svg(b: &mut String, l: &Label, x: f64, y: f64, br: &Brand) -> Resu
         sy + 3.2,
         svg_esc(br.texts.scratch)
     );
-    let scratch_data = if l.redeem_url.is_empty() {
+    let scratch_data = Zeroizing::new(if l.redeem_url.is_empty() {
         l.claim_code.replace('-', "")
     } else {
-        l.redeem_url.clone()
-    };
+        l.redeem_url.as_str().to_string()
+    });
     draw_qr_svg(b, &scratch_data, sx + 1.8, sy + 4.8, 17.6, &c, false)?;
 
     let text_x = sx + 20.5;
@@ -391,6 +403,7 @@ fn draw_qr_svg(
     let k = logo_modules(n, with_logo);
     let kx = (n - k) / 2;
 
+    let overlap = (step * 0.04).min(0.015);
     b.push_str("<g fill=\"#000\">");
     for j in 0..n {
         for i in 0..n {
@@ -400,20 +413,21 @@ fn draw_qr_svg(
             if with_logo {
                 let _ = write!(
                     b,
-                    "<circle cx=\"{:.2}\" cy=\"{:.2}\" r=\"{:.2}\"/>",
+                    "<circle cx=\"{:.3}\" cy=\"{:.3}\" r=\"{:.3}\"/>",
                     x + (i as f64 + 0.5) * step,
                     y + (j as f64 + 0.5) * step,
                     step * 0.46
                 );
             } else {
-                // Crisp full-area square modules for dense scratch QR print legibility.
+                // High-precision coordinates + slight overlap eliminate hairline white gaps
+                // between adjacent square modules in SVG viewers and RIP rasterizers.
                 let _ = write!(
                     b,
-                    "<rect x=\"{:.2}\" y=\"{:.2}\" width=\"{:.2}\" height=\"{:.2}\"/>",
+                    "<rect x=\"{:.4}\" y=\"{:.4}\" width=\"{:.4}\" height=\"{:.4}\"/>",
                     x + i as f64 * step,
                     y + j as f64 * step,
-                    step,
-                    step
+                    step + overlap,
+                    step + overlap
                 );
             }
         }
@@ -608,11 +622,11 @@ fn draw_label_pdf(c: &mut PdfContent, l: &Label, x: f64, top: f64, br: &Brand) -
     c.font("F2", 5.8)
         .text_fit(sx + 2.0, top - 26.2, br.texts.scratch, sw - 4.0);
 
-    let scratch_data = if l.redeem_url.is_empty() {
+    let scratch_data = Zeroizing::new(if l.redeem_url.is_empty() {
         l.claim_code.replace('-', "")
     } else {
-        l.redeem_url.clone()
-    };
+        l.redeem_url.as_str().to_string()
+    });
     draw_qr_pdf(c, &scratch_data, sx + 1.8, top - 45.4, 17.6, br, false)?;
 
     let text_x = sx + 20.5;
@@ -643,17 +657,6 @@ fn draw_label_pdf(c: &mut PdfContent, l: &Label, x: f64, top: f64, br: &Brand) -
     Ok(())
 }
 
-fn emblem_pdf(c: &mut PdfContent, cx: f64, cy: f64, r: f64, rgb: [f64; 3]) {
-    c.save_state();
-    c.set_rgb(rgb[0], rgb[1], rgb[2]);
-    c.stroke_width(r * 0.30);
-    c.arc(cx, cy, r * 0.78, -38.0, 200.0);
-    c.stroke_width(r * 0.26);
-    c.arc(cx, cy, r * 0.36, 126.0, 281.0);
-    c.circle(cx, cy, r * 0.17);
-    c.restore_state();
-}
-
 fn draw_qr_pdf(
     c: &mut PdfContent,
     data: &str,
@@ -680,6 +683,7 @@ fn draw_qr_pdf(
     c.set_gray(0.0);
     let k = logo_modules(n, with_logo);
     let kx = (n - k) / 2;
+    let overlap = (step * 0.02).min(0.01);
 
     for j in 0..n {
         for i in 0..n {
@@ -696,8 +700,8 @@ fn draw_qr_pdf(
                 c.rect(
                     px + i as f64 * step,
                     py + (n - 1 - j) as f64 * step,
-                    step,
-                    step,
+                    step + overlap,
+                    step + overlap,
                     true,
                 );
             }
@@ -720,31 +724,27 @@ fn draw_qr_pdf(
         );
     }
 
-    if k > 0 {
+    if k > 0 && br.emblem {
         let ls = k as f64 * step;
         let lx = px + kx as f64 * step;
         let ly = py + (n - kx - k) as f64 * step;
         c.set_gray(1.0).rect(lx, ly, ls, ls, true);
-        if br.emblem {
-            // Render exact Cantabria Labs vector icon matching SVG preview.
-            let draw_w = ls * 0.72;
-            let draw_h = draw_w * CANTABRIA_ICON_H / CANTABRIA_ICON_W;
-            let ix = lx + (ls - draw_w) / 2.0;
-            let iy_top = ly + ls - (ls - draw_h) / 2.0;
-            c.set_rgb(br.rgb[0], br.rgb[1], br.rgb[2]);
-            for d in CANTABRIA_ICON {
-                c.svg_paths(
-                    d,
-                    ix,
-                    iy_top,
-                    draw_w,
-                    draw_h,
-                    CANTABRIA_ICON_W,
-                    CANTABRIA_ICON_H,
-                );
-            }
-        } else {
-            emblem_pdf(c, lx + ls / 2.0, ly + ls / 2.0, ls * 0.36, br.rgb);
+        // Render exact Cantabria Labs vector icon matching SVG preview.
+        let draw_w = ls * 0.72;
+        let draw_h = draw_w * CANTABRIA_ICON_H / CANTABRIA_ICON_W;
+        let ix = lx + (ls - draw_w) / 2.0;
+        let iy_top = ly + ls - (ls - draw_h) / 2.0;
+        c.set_rgb(br.rgb[0], br.rgb[1], br.rgb[2]);
+        for d in CANTABRIA_ICON {
+            c.svg_paths(
+                d,
+                ix,
+                iy_top,
+                draw_w,
+                draw_h,
+                CANTABRIA_ICON_W,
+                CANTABRIA_ICON_H,
+            );
         }
     }
     c.restore_state();
@@ -760,14 +760,14 @@ mod tests {
     fn sample_label() -> Label {
         Label {
             unit_id: "a".repeat(64),
-            claim_code: "112233-445566-778899-AABBCC".into(),
+            claim_code: Zeroizing::new("112233-445566-778899-AABBCC".into()),
             batch_name: "batch-0001".into(),
             serial: "aaaaaaaaaaaaaaaa".into(),
             public_url: format!("https://check.geocoin.network/u/{}", "a".repeat(64)),
-            redeem_url: format!(
+            redeem_url: Zeroizing::new(format!(
                 "https://check.geocoin.network/r#u={}&c=112233445566778899AABBCC",
                 "a".repeat(64)
-            ),
+            )),
             item: "Heliocare & <Test>".into(),
             issue_address: "Madrid, España".into(),
             recipient_name: "Farmacia".into(),

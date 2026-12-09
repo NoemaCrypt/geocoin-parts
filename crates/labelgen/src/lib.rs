@@ -5,22 +5,26 @@ pub mod logo_cantabria;
 pub mod pdf;
 pub mod sheet;
 
+use std::collections::HashSet;
 use std::fmt::Write as _;
 use std::fs::{self, File};
-use std::io::{BufRead, BufReader};
-use std::path::PathBuf;
+use std::io::{BufRead, BufReader, Read};
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 use geocoin_parts_core::{
     BatchMeta, Hash32, atomic_write_file, crypto::validate_claim_code, sanitize_csv_cell,
 };
 use url::Url;
+use zeroize::Zeroizing;
 
 pub use crate::brands::Brand;
 use crate::pdf::PdfWriter;
 use crate::sheet::{
     Label, PER_SHEET, format_recipient, pdf_sheet, sheets_count, svg_color, svg_esc, svg_sheet,
 };
+
+const MAX_META_BYTES: usize = 2 * 1024 * 1024;
 
 #[derive(Clone, Debug)]
 pub struct LabelgenConfig {
@@ -42,13 +46,48 @@ pub struct LabelgenResult {
     pub svg_paths: Vec<PathBuf>,
 }
 
+fn ensure_real_dir(path: &Path) -> Result<()> {
+    let meta = fs::symlink_metadata(path)
+        .with_context(|| format!("directory does not exist: {}", path.display()))?;
+    if meta.file_type().is_symlink() || !meta.file_type().is_dir() {
+        bail!("refusing non-directory or symlink path: {}", path.display());
+    }
+    Ok(())
+}
+
+fn open_regular_file(path: &Path) -> Result<File> {
+    let lmeta = fs::symlink_metadata(path).with_context(|| format!("stat {}", path.display()))?;
+    if lmeta.file_type().is_symlink() || !lmeta.file_type().is_file() {
+        bail!("refusing symlink or non-regular file: {}", path.display());
+    }
+    let f = File::open(path).with_context(|| format!("open {}", path.display()))?;
+    let fmeta = f
+        .metadata()
+        .with_context(|| format!("fstat {}", path.display()))?;
+    if !fmeta.is_file() {
+        bail!("refusing non-regular file: {}", path.display());
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if lmeta.dev() != fmeta.dev() || lmeta.ino() != fmeta.ino() {
+            bail!("file changed during open: {}", path.display());
+        }
+    }
+    Ok(f)
+}
+
 /// Validates `--public-url` template and extracts the base URL (`scheme://host[:port][prefix]`)
 /// for constructing fragment-based scratch redeem links (`<base>/r#u=<unit>&c=<code>`).
-/// Preserves reverse-proxy sub-path prefixes (e.g. `/parts/u/{unit}` -> `/parts/r#...`),
-/// rejects embedded URL credentials (`user:pass@`), and keeps secrets strictly in fragments.
+/// Preserves reverse-proxy sub-path prefixes (e.g. `/parts/u/{unit}` or `/parts/{unit}` -> `/parts/r#...`),
+/// requires exactly one `{unit}` placeholder in the path, rejects embedded URL credentials
+/// (`user:pass@`), and keeps secrets strictly in fragments.
 pub fn validate_public_url(tmpl: &str, allow_http: bool) -> Result<String> {
-    if !tmpl.contains("{unit}") {
-        bail!("--public-url must contain the {{unit}} placeholder");
+    let placeholder_count = tmpl.matches("{unit}").count();
+    if placeholder_count != 1 {
+        bail!(
+            "--public-url must contain exactly one {{unit}} placeholder (found {placeholder_count})"
+        );
     }
     if tmpl
         .chars()
@@ -94,12 +133,13 @@ pub fn validate_public_url(tmpl: &str, allow_http: bool) -> Result<String> {
     if let Some(port) = parsed.port() {
         let _ = write!(base, ":{port}");
     }
-    // Preserve optional sub-path prefix before `/u/{unit}` (e.g., `/parts/u/{unit}` -> `/parts`).
+    // Preserve optional sub-path prefix before `/u/{unit}` or `/{unit}`.
     let path = parsed.path();
     let unit_suffix = format!("/u/{sentinel}");
-    let prefix = if let Some(p) = path.strip_suffix(&unit_suffix) {
-        p
-    } else if let Some(idx) = path.find(&unit_suffix) {
+    let bare_suffix = format!("/{sentinel}");
+    let prefix = if let Some(idx) = path.find(&unit_suffix) {
+        &path[..idx]
+    } else if let Some(idx) = path.find(&bare_suffix) {
         &path[..idx]
     } else {
         ""
@@ -112,29 +152,52 @@ pub fn validate_public_url(tmpl: &str, allow_http: bool) -> Result<String> {
 }
 
 pub fn generate_labels(cfg: &LabelgenConfig) -> Result<LabelgenResult> {
+    if cfg.limit == Some(0) {
+        bail!("label limit must be >= 1 when specified");
+    }
     let brand = Brand::by_name(&cfg.brand)?;
     let origin = validate_public_url(&cfg.public_url_template, cfg.allow_http)?;
 
+    ensure_real_dir(&cfg.batch_dir)?;
+    if let Ok(m) = fs::symlink_metadata(&cfg.out_dir) {
+        if m.file_type().is_symlink() || !m.file_type().is_dir() {
+            bail!(
+                "refusing non-directory or symlink output path: {}",
+                cfg.out_dir.display()
+            );
+        }
+    }
+
     let batch_json_path = cfg.batch_dir.join("batch.json");
-    let raw_meta = fs::read(&batch_json_path)
+    let mut raw_meta = Vec::new();
+    open_regular_file(&batch_json_path)?
+        .take((MAX_META_BYTES + 1) as u64)
+        .read_to_end(&mut raw_meta)
         .with_context(|| format!("read {}", batch_json_path.display()))?;
+    if raw_meta.len() > MAX_META_BYTES {
+        bail!(
+            "{} exceeds {MAX_META_BYTES} bytes",
+            batch_json_path.display()
+        );
+    }
     let meta: BatchMeta = serde_json::from_slice(&raw_meta)
         .with_context(|| format!("parse {}", batch_json_path.display()))?;
 
     let secrets_path = cfg.batch_dir.join("secrets.tsv");
-    let secrets_file =
-        File::open(&secrets_path).with_context(|| format!("open {}", secrets_path.display()))?;
+    let secrets_file = open_regular_file(&secrets_path)?;
     let reader = BufReader::new(secrets_file);
 
     let mut labels = Vec::new();
     for (line_no, line_res) in reader.lines().enumerate() {
-        let line = line_res
-            .with_context(|| format!("read {} line {}", secrets_path.display(), line_no + 1))?;
+        let line =
+            Zeroizing::new(line_res.with_context(|| {
+                format!("read {} line {}", secrets_path.display(), line_no + 1)
+            })?);
         if line.trim().is_empty() {
             continue;
         }
         if let Some(lim) = cfg.limit {
-            if lim > 0 && labels.len() >= lim {
+            if labels.len() >= lim {
                 break;
             }
         }
@@ -153,25 +216,25 @@ pub fn generate_labels(cfg: &LabelgenConfig) -> Result<LabelgenResult> {
                 line_no + 1
             )
         })?;
-        let canonical = validate_claim_code(cols[1]).with_context(|| {
+        let canonical = Zeroizing::new(validate_claim_code(cols[1]).with_context(|| {
             format!(
                 "invalid Base58 claim_code at {}:{}",
                 secrets_path.display(),
                 line_no + 1
             )
-        })?;
+        })?);
         let uid_hex = unit_id.to_hex();
         let serial = uid_hex[..16].to_string();
 
         // Scratch QR uses URL FRAGMENT (#u=...&c=...) so the bearer claim_code is NEVER
         // transmitted in HTTP GET request lines, proxy logs, CDN logs, or Referer headers,
         // while carrying unit_id for O(1) lookup without linear registry scans.
-        let redeem_url = format!("{origin}/r#u={uid_hex}&c={canonical}");
+        let redeem_url = Zeroizing::new(format!("{origin}/r#u={uid_hex}&c={}", canonical.as_str()));
         let public_url = cfg.public_url_template.replace("{unit}", &uid_hex);
 
         labels.push(Label {
             unit_id: uid_hex,
-            claim_code: cols[1].trim().to_string(),
+            claim_code: Zeroizing::new(cols[1].trim().to_string()),
             batch_name: meta.label.clone(),
             serial,
             public_url,
@@ -188,22 +251,12 @@ pub fn generate_labels(cfg: &LabelgenConfig) -> Result<LabelgenResult> {
     }
 
     fs::create_dir_all(&cfg.out_dir).with_context(|| format!("mkdir {}", cfg.out_dir.display()))?;
+    ensure_real_dir(&cfg.out_dir)?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         fs::set_permissions(&cfg.out_dir, fs::Permissions::from_mode(0o700))
             .with_context(|| format!("chmod 0700 {}", cfg.out_dir.display()))?;
-    }
-
-    // Clean up any stale sheet-*.svg from a previous larger render in cfg.out_dir.
-    if let Ok(entries) = fs::read_dir(&cfg.out_dir) {
-        for entry in entries.flatten() {
-            let name = entry.file_name();
-            let s = name.to_string_lossy();
-            if s.starts_with("sheet-") && s.ends_with(".svg") {
-                let _ = fs::remove_file(entry.path());
-            }
-        }
     }
 
     let total_sheets = sheets_count(labels.len());
@@ -227,17 +280,19 @@ pub fn generate_labels(cfg: &LabelgenConfig) -> Result<LabelgenResult> {
 
     let mut pdf = PdfWriter::new();
     let mut svg_paths = Vec::with_capacity(total_sheets);
+    let mut written_svg_names: HashSet<String> = HashSet::with_capacity(total_sheets);
 
     for s in 0..total_sheets {
         let start = s * PER_SHEET;
         let end = (start + PER_SHEET).min(labels.len());
         let slice = &labels[start..end];
 
-        let svg_data = svg_sheet(slice, s + 1, brand)?;
+        let svg_data = Zeroizing::new(svg_sheet(slice, s + 1, brand)?);
         let svg_name = format!("sheet-{:0width$}.svg", s + 1, width = width);
         let svg_path = cfg.out_dir.join(&svg_name);
         atomic_write_file(&svg_path, svg_data.as_bytes(), 0o600)
             .with_context(|| format!("write {}", svg_path.display()))?;
+        written_svg_names.insert(svg_name.clone());
         svg_paths.push(svg_path);
 
         let _ = writeln!(
@@ -255,15 +310,16 @@ pub fn generate_labels(cfg: &LabelgenConfig) -> Result<LabelgenResult> {
     atomic_write_file(&preview_path, html.as_bytes(), 0o600)
         .with_context(|| format!("write {}", preview_path.display()))?;
 
-    let pdf_bytes = pdf.build()?;
+    let pdf_bytes = Zeroizing::new(pdf.build()?);
     let pdf_path = cfg.out_dir.join("labels.pdf");
     atomic_write_file(&pdf_path, &pdf_bytes, 0o600)
         .with_context(|| format!("write {}", pdf_path.display()))?;
 
-    // print-manifest.csv: sanitized against CSV formula injection, written atomically with 0600.
-    let mut csv_buf = Vec::new();
+    // print-manifest.csv: sanitized against CSV formula injection, written atomically with 0600
+    // and zeroized immediately after writing to disk.
+    let mut csv_buf = Zeroizing::new(Vec::new());
     {
-        let mut wtr = csv::Writer::from_writer(&mut csv_buf);
+        let mut wtr = csv::Writer::from_writer(&mut *csv_buf);
         wtr.write_record([
             "sheet",
             "pos",
@@ -284,11 +340,12 @@ pub fn generate_labels(cfg: &LabelgenConfig) -> Result<LabelgenResult> {
         for (idx, l) in labels.iter().enumerate() {
             let sheet_num = idx / PER_SHEET + 1;
             let pos_num = idx % PER_SHEET + 1;
+            let safe_code = Zeroizing::new(sanitize_csv_cell(&l.claim_code));
             wtr.write_record([
                 sheet_num.to_string(),
                 pos_num.to_string(),
                 l.unit_id.clone(),
-                sanitize_csv_cell(&l.claim_code),
+                safe_code.as_str().to_string(),
                 batch_root_hex.clone(),
                 safe_item.clone(),
                 safe_issued.clone(),
@@ -301,6 +358,17 @@ pub fn generate_labels(cfg: &LabelgenConfig) -> Result<LabelgenResult> {
     let manifest_path = cfg.out_dir.join("print-manifest.csv");
     atomic_write_file(&manifest_path, &csv_buf, 0o600)
         .with_context(|| format!("write {}", manifest_path.display()))?;
+
+    // Clean up any stale sheet-*.svg from a previous larger render ONLY after all new outputs succeeded.
+    if let Ok(entries) = fs::read_dir(&cfg.out_dir) {
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            let s = name.to_string_lossy();
+            if s.starts_with("sheet-") && s.ends_with(".svg") && !written_svg_names.contains(&*s) {
+                let _ = fs::remove_file(entry.path());
+            }
+        }
+    }
 
     Ok(LabelgenResult {
         labels_count: labels.len(),
@@ -318,7 +386,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn validate_public_url_rejects_port_placeholder_userinfo_and_controls() {
+    fn validate_public_url_rejects_duplicates_port_placeholder_userinfo_and_preserves_prefix() {
         assert_eq!(
             validate_public_url("https://check.geocoin.network/u/{unit}", false).unwrap(),
             "https://check.geocoin.network"
@@ -327,11 +395,41 @@ mod tests {
             validate_public_url("https://check.geocoin.network/parts/u/{unit}", false).unwrap(),
             "https://check.geocoin.network/parts"
         );
+        assert_eq!(
+            validate_public_url("https://check.geocoin.network/custom/verify/{unit}", false)
+                .unwrap(),
+            "https://check.geocoin.network/custom/verify"
+        );
+        assert!(
+            validate_public_url("https://check.geocoin.network/u/{unit}/{unit}", false).is_err()
+        );
         assert!(validate_public_url("https://check.geocoin.network:{unit}/", false).is_err());
         assert!(validate_public_url("https://@check.geocoin.network/u/{unit}", false).is_err());
         assert!(validate_public_url("https://u:p@check.geocoin.network/u/{unit}", false).is_err());
         assert!(validate_public_url("https://check.geocoin.network/u/{unit}\n", false).is_err());
         assert!(validate_public_url("https://check.geocoin.network\\u/{unit}", false).is_err());
         assert_eq!(svg_esc("A\u{FFFE}B\u{FFFF}C"), "ABC");
+    }
+
+    #[test]
+    fn generate_labels_rejects_zero_limit_and_symlinked_inputs() {
+        let tmp = tempfile::tempdir().unwrap();
+        let err = generate_labels(&LabelgenConfig {
+            batch_dir: tmp.path().to_path_buf(),
+            out_dir: tmp.path().join("out"),
+            limit: Some(0),
+            public_url_template: "https://check.geocoin.network/u/{unit}".into(),
+            brand: "geocoin".into(),
+            allow_http: false,
+        });
+        assert!(err.is_err());
+
+        #[cfg(unix)]
+        {
+            let real_file = tmp.path().join("real.json");
+            fs::write(&real_file, b"{}").unwrap();
+            std::os::unix::fs::symlink(&real_file, tmp.path().join("batch.json")).unwrap();
+            assert!(open_regular_file(&tmp.path().join("batch.json")).is_err());
+        }
     }
 }

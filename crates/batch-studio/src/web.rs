@@ -18,20 +18,28 @@ use axum::middleware::{self, Next};
 use axum::response::{Html, IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use geocoin_parts_core::validate_batch_label;
+use geocoin_parts_core::server::{
+    SecurityHeaders, build_loopback_allowed_hosts, check_csrf_headers, check_loopback_host,
+    require_json_content_type, shutdown_signal,
+};
+use geocoin_parts_core::{ct_eq_str, validate_batch_label};
 use geocoin_parts_labelgen::{Brand, LabelgenConfig, generate_labels, validate_public_url};
 use geocoin_parts_provisioning::{ProvisionConfig, provision_batch};
 use rand::RngCore;
 use rand::rngs::OsRng;
 use serde::{Deserialize, Serialize};
-use subtle::ConstantTimeEq;
 
 use geocoin_parts_batch_studio::{
-    DeployConfig, deploy_public_batch, ensure_real_dir, list_secret_artifacts, shred_batch_secrets,
-    stage_public_upload,
+    DeployConfig, deploy_public_batch, ensure_real_dir, labels_dir_warning, list_secret_artifacts,
+    shred_batch_secrets, stage_public_upload,
 };
 
 const MAX_WEB_LABEL_RENDER: usize = 10_000;
+
+const STUDIO_SECURITY_HEADERS: SecurityHeaders = SecurityHeaders::new(
+    "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+    "geolocation=(), camera=(), microphone=()",
+);
 
 struct StudioState {
     work_dir: PathBuf,
@@ -104,38 +112,21 @@ struct ApiErr {
 }
 
 fn err_resp(code: StatusCode, msg: impl Into<String>) -> Response {
-    sec_headers(
-        (
-            code,
-            Json(ApiErr {
-                ok: false,
-                error: msg.into(),
-            }),
-        )
-            .into_response(),
+    (
+        code,
+        Json(ApiErr {
+            ok: false,
+            error: msg.into(),
+        }),
     )
+        .into_response()
 }
 
-fn sec_headers(mut resp: Response) -> Response {
-    let h = resp.headers_mut();
-    h.insert(
-        header::X_CONTENT_TYPE_OPTIONS,
-        HeaderValue::from_static("nosniff"),
-    );
-    h.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
-    h.insert(
-        header::REFERRER_POLICY,
-        HeaderValue::from_static("no-referrer"),
-    );
-    h.insert(
+fn apply_studio_headers(mut resp: Response) -> Response {
+    STUDIO_SECURITY_HEADERS.apply(resp.headers_mut());
+    resp.headers_mut().insert(
         header::CACHE_CONTROL,
         HeaderValue::from_static("no-store, max-age=0"),
-    );
-    h.insert(
-        header::CONTENT_SECURITY_POLICY,
-        HeaderValue::from_static(
-            "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
-        ),
     );
     resp
 }
@@ -147,62 +138,36 @@ async fn host_and_headers_middleware(
     req: Request,
     next: Next,
 ) -> Response {
-    let host = req
-        .headers()
-        .get(header::HOST)
-        .and_then(|v| v.to_str().ok())
-        .map(str::trim)
-        .unwrap_or("");
-    if !state
-        .allowed_hosts
-        .iter()
-        .any(|h| h.eq_ignore_ascii_case(host))
-    {
-        return err_resp(
+    if !check_loopback_host(req.headers(), &state.allowed_hosts) {
+        return apply_studio_headers(err_resp(
             StatusCode::FORBIDDEN,
             "Host header rejected (loopback access only)",
-        );
+        ));
     }
-    sec_headers(next.run(req).await)
+    apply_studio_headers(next.run(req).await)
 }
 
 fn verify_csrf(state: &StudioState, headers: &HeaderMap) -> Result<(), Response> {
-    let ct = headers
-        .get(header::CONTENT_TYPE)
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or("");
-    if !ct.to_ascii_lowercase().starts_with("application/json") {
+    if !require_json_content_type(headers) {
         return Err(err_resp(
             StatusCode::UNSUPPORTED_MEDIA_TYPE,
             "Content-Type: application/json required",
         ));
     }
-    if let Some(sfs) = headers.get("sec-fetch-site").and_then(|v| v.to_str().ok()) {
-        if sfs != "same-origin" && sfs != "none" {
-            return Err(err_resp(
-                StatusCode::FORBIDDEN,
-                "cross-site request blocked",
-            ));
-        }
+    if let Err(msg) = check_csrf_headers(headers) {
+        return Err(err_resp(StatusCode::FORBIDDEN, msg));
     }
-    if let Some(origin) = headers.get(header::ORIGIN).and_then(|v| v.to_str().ok()) {
-        let ok_origin = state.allowed_hosts.iter().any(|h| {
-            origin.eq_ignore_ascii_case(&format!("http://{h}"))
-                || origin.eq_ignore_ascii_case(&format!("https://{h}"))
-        });
-        if !ok_origin {
-            return Err(err_resp(
-                StatusCode::FORBIDDEN,
-                "cross-origin request blocked",
-            ));
+    let mut got_opt: Option<&str> = None;
+    for hv in headers.get_all("x-studio-token") {
+        let Ok(raw) = hv.to_str() else {
+            return Err(err_resp(StatusCode::FORBIDDEN, "invalid X-Studio-Token"));
+        };
+        if got_opt.is_some() {
+            return Err(err_resp(StatusCode::FORBIDDEN, "duplicate X-Studio-Token"));
         }
+        got_opt = Some(raw);
     }
-    let got = headers
-        .get("x-studio-token")
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or("");
-    let ok = got.len() == state.csrf_token.len()
-        && bool::from(got.as_bytes().ct_eq(state.csrf_token.as_bytes()));
+    let ok = got_opt.is_some_and(|got| ct_eq_str(got, &state.csrf_token));
     if !ok {
         return Err(err_resp(
             StatusCode::FORBIDDEN,
@@ -254,12 +219,7 @@ async fn handle_batches(State(state): State<Arc<StudioState>>) -> Response {
                         let secret_files = list_secret_artifacts(&p, None);
                         let has_secrets_tsv = std::fs::symlink_metadata(p.join("secrets.tsv"))
                             .is_ok_and(|m| m.file_type().is_file() && !m.file_type().is_symlink());
-                        let has_staged = std::fs::symlink_metadata(p.join("server-upload"))
-                            .is_ok_and(|m| m.file_type().is_dir() && !m.file_type().is_symlink())
-                            && std::fs::symlink_metadata(
-                                p.join("server-upload").join("batch.json"),
-                            )
-                            .is_ok_and(|m| m.file_type().is_file() && !m.file_type().is_symlink());
+                        let labels_warning = labels_dir_warning(&p);
                         rows.push(serde_json::json!({
                             "dir": dir_name,
                             "label": meta.label,
@@ -270,7 +230,7 @@ async fn handle_batches(State(state): State<Arc<StudioState>>) -> Response {
                             "has_secrets_tsv": has_secrets_tsv,
                             "secret_files_count": secret_files.len(),
                             "has_any_secrets": !secret_files.is_empty(),
-                            "has_staged": has_staged,
+                            "labels_warning": labels_warning,
                         }));
                     }
                 }
@@ -322,8 +282,7 @@ async fn handle_generate(
         req.public_url
     };
 
-    // Pre-validate label options BEFORE provisioning secrets to disk!
-    if req.render_labels {
+    let render_cap = if req.render_labels {
         if let Err(e) = Brand::by_name(&brand) {
             return err_resp(StatusCode::BAD_REQUEST, e.to_string());
         }
@@ -335,6 +294,12 @@ async fn handle_generate(
         } else {
             req.units
         };
+        if effective_render == 0 {
+            return err_resp(
+                StatusCode::BAD_REQUEST,
+                "cannot render 0 labels (units must be >= 1)",
+            );
+        }
         if effective_render > MAX_WEB_LABEL_RENDER {
             return err_resp(
                 StatusCode::BAD_REQUEST,
@@ -343,7 +308,10 @@ async fn handle_generate(
                 ),
             );
         }
-    }
+        Some(effective_render)
+    } else {
+        None
+    };
 
     let out_dir = state.work_dir.join(&label);
     let prov_cfg = ProvisionConfig {
@@ -356,22 +324,16 @@ async fn handle_generate(
         recipient_address: req.recipient_address,
         force: false,
     };
-    let render_labels = req.render_labels;
-    let label_limit = req.label_limit;
     let allow_http = req.allow_http;
 
     let res = tokio::task::spawn_blocking(move || -> Result<serde_json::Value> {
         let pr = provision_batch(&prov_cfg)?;
         let st = stage_public_upload(&pr.out_dir)?;
-        let labels_info = if render_labels {
+        let labels_info = if let Some(cap) = render_cap {
             let lr = generate_labels(&LabelgenConfig {
                 batch_dir: pr.out_dir.clone(),
                 out_dir: pr.out_dir.join("labels"),
-                limit: if label_limit == 0 {
-                    None
-                } else {
-                    Some(label_limit)
-                },
+                limit: Some(cap),
                 public_url_template: public_url,
                 brand,
                 allow_http,
@@ -454,6 +416,9 @@ async fn handle_labels(
         } else {
             meta.units
         };
+        if effective_render == 0 {
+            bail!("batch declares 0 units; cannot render labels");
+        }
         if effective_render > MAX_WEB_LABEL_RENDER {
             bail!(
                 "label render count ({effective_render}) exceeds web UI cap ({MAX_WEB_LABEL_RENDER}); set Label Limit <= {MAX_WEB_LABEL_RENDER} or use CLI `labelgen`"
@@ -462,7 +427,7 @@ async fn handle_labels(
         let lr = generate_labels(&LabelgenConfig {
             batch_dir: bdir.clone(),
             out_dir: bdir.join("labels"),
-            limit: if req_limit > 0 { Some(req_limit) } else { None },
+            limit: Some(effective_render.min(MAX_WEB_LABEL_RENDER)),
             public_url_template: public_url,
             brand,
             allow_http,
@@ -587,27 +552,18 @@ pub async fn run_web_ui(addr: SocketAddr, work_dir: PathBuf) -> Result<()> {
         );
     }
     std::fs::create_dir_all(&work_dir)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&work_dir, std::fs::Permissions::from_mode(0o700));
+    }
     let mut tok_bytes = [0u8; 24];
     OsRng.fill_bytes(&mut tok_bytes);
     let csrf_token = hex::encode(tok_bytes);
 
     let listener = tokio::net::TcpListener::bind(addr).await?;
     let bound = listener.local_addr()?;
-    let port = bound.port();
-    let mut allowed_hosts = vec![
-        bound.to_string(),
-        format!("127.0.0.1:{port}"),
-        format!("[::1]:{port}"),
-        format!("localhost:{port}"),
-    ];
-    if port == 80 {
-        allowed_hosts.push(bound.ip().to_string());
-        allowed_hosts.push("127.0.0.1".into());
-        allowed_hosts.push("[::1]".into());
-        allowed_hosts.push("localhost".into());
-    }
-    allowed_hosts.sort();
-    allowed_hosts.dedup();
+    let allowed_hosts = build_loopback_allowed_hosts(bound);
 
     let state = Arc::new(StudioState {
         work_dir,
@@ -620,9 +576,7 @@ pub async fn run_web_ui(addr: SocketAddr, work_dir: PathBuf) -> Result<()> {
 
     tracing::info!("batch-studio web UI listening on http://{bound}/");
     axum::serve(listener, app)
-        .with_graceful_shutdown(async {
-            let _ = tokio::signal::ctrl_c().await;
-        })
+        .with_graceful_shutdown(shutdown_signal())
         .await?;
     Ok(())
 }
@@ -747,10 +701,15 @@ async function refresh() {
       const tdId = document.createElement('td'); tdId.className = 'mono'; tdId.textContent = String(b.batch_id).slice(0, 16) + '…';
       const tdSec = document.createElement('td');
       const sp = document.createElement('span');
-      sp.className = 'badge ' + (b.has_any_secrets ? 'warn' : 'ok');
-      sp.textContent = b.has_any_secrets
-        ? ('SECRETS PRESENT (' + b.secret_files_count + ' files)')
-        : 'Clean (hashes only)';
+      if (b.labels_warning) {
+        sp.className = 'badge warn';
+        sp.textContent = 'WARNING: ' + b.labels_warning;
+      } else {
+        sp.className = 'badge ' + (b.has_any_secrets ? 'warn' : 'ok');
+        sp.textContent = b.has_any_secrets
+          ? ('SECRETS PRESENT (' + b.secret_files_count + ' files)')
+          : 'Clean (hashes only)';
+      }
       tdSec.appendChild(sp);
 
       const tdAct = document.createElement('td');
@@ -1031,5 +990,6 @@ mod tests {
         assert_eq!(list_json["batches"][0]["dir"], "folder-alpha");
         assert_eq!(list_json["batches"][0]["label"], "REAL-LABEL-01");
         assert_eq!(list_json["batches"][0]["has_any_secrets"], false);
+        assert!(list_json["batches"][0]["labels_warning"].is_null());
     }
 }

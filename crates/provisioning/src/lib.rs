@@ -2,7 +2,7 @@
 
 use std::fs::{self, OpenOptions};
 use std::io::{BufWriter, Write};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 use geocoin_parts_core::{
@@ -12,6 +12,7 @@ use geocoin_parts_core::{
 use geocoin_parts_merkle::{LEAF_DOMAIN, NODE_DOMAIN, leaf, streaming_root};
 use rand::RngCore;
 use rand::rngs::OsRng;
+use tempfile::TempDir;
 use zeroize::Zeroizing;
 
 pub const MAX_BATCH_UNITS: usize = 10_000_000;
@@ -37,6 +38,166 @@ pub struct ProvisionResult {
     pub batch_json: PathBuf,
 }
 
+fn validate_out_dir_path(out_dir: &Path) -> Result<()> {
+    if out_dir.as_os_str().is_empty() {
+        bail!("output directory path must not be empty");
+    }
+    match out_dir.components().next_back() {
+        Some(Component::Normal(_)) => Ok(()),
+        _ => bail!(
+            "output directory {} must end with a normal directory name (cannot end with '.', '..', or root)",
+            out_dir.display()
+        ),
+    }
+}
+
+fn prepare_staging_dir(out_dir: &Path, out_exists: bool) -> Result<(TempDir, bool, PathBuf)> {
+    // Prefer staging in the parent directory so BOTH fresh creation and --force overwrite
+    // publish atomically via directory rename (preventing torn 3-file overwrites and stale labels).
+    let parent_opt = out_dir
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .or_else(|| {
+            if out_dir != Path::new("/") && out_dir != Path::new(".") {
+                Some(Path::new("."))
+            } else {
+                None
+            }
+        });
+
+    let mut stage_builder = tempfile::Builder::new();
+    stage_builder.prefix(".provision-stage-");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        stage_builder.permissions(fs::Permissions::from_mode(0o700));
+    }
+
+    if !out_exists {
+        let parent = parent_opt.unwrap_or_else(|| Path::new("."));
+        fs::create_dir_all(parent).with_context(|| format!("mkdir {}", parent.display()))?;
+        let s = stage_builder
+            .tempdir_in(parent)
+            .context("create staging directory")?;
+        Ok((s, true, parent.to_path_buf()))
+    } else if let Some(parent) = parent_opt {
+        match stage_builder.tempdir_in(parent) {
+            Ok(s) => Ok((s, true, parent.to_path_buf())),
+            Err(_) => {
+                // Fallback when parent is read-only (e.g. mount point): stage inside out_dir.
+                let s = stage_builder
+                    .tempdir_in(out_dir)
+                    .context("create staging directory")?;
+                Ok((s, false, out_dir.to_path_buf()))
+            }
+        }
+    } else {
+        let s = stage_builder
+            .tempdir_in(out_dir)
+            .context("create staging directory")?;
+        Ok((s, false, out_dir.to_path_buf()))
+    }
+}
+
+fn publish_staged_batch(
+    out_dir: &Path,
+    out_exists: bool,
+    stage: TempDir,
+    stage_in_parent: bool,
+    stage_parent: &Path,
+) -> Result<()> {
+    let stage_units = stage.path().join("units.csv");
+    let stage_secrets = stage.path().join("secrets.tsv");
+    let stage_meta = stage.path().join("batch.json");
+    let final_units = out_dir.join("units.csv");
+    let final_secrets = out_dir.join("secrets.tsv");
+    let final_meta = out_dir.join("batch.json");
+
+    if !out_exists {
+        let stage_path = stage.keep();
+        if let Err(e) = fs::rename(&stage_path, out_dir) {
+            let _ = fs::remove_dir_all(&stage_path);
+            return Err(e).with_context(|| format!("publish {}", out_dir.display()));
+        }
+    } else if stage_in_parent {
+        // Atomic directory swap for --force overwrite: reserve an empty 0700 backup directory
+        // and rename out_dir directly onto it on Unix (POSIX rename replaces empty dir atomically
+        // with zero TOCTOU window), then rename staged dir in and clean up the backup.
+        let mut backup_builder = tempfile::Builder::new();
+        backup_builder.prefix(".provision-old-");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            backup_builder.permissions(fs::Permissions::from_mode(0o700));
+        }
+        let backup_holder = backup_builder
+            .tempdir_in(stage_parent)
+            .context("reserve backup directory slot")?;
+        let backup_path = backup_holder.keep();
+        #[cfg(not(unix))]
+        fs::remove_dir(&backup_path)
+            .with_context(|| format!("prepare backup slot {}", backup_path.display()))?;
+
+        let stage_path = stage.keep();
+        if let Err(e) = fs::rename(out_dir, &backup_path) {
+            let _ = fs::remove_dir(&backup_path);
+            let _ = fs::remove_dir_all(&stage_path);
+            return Err(e).with_context(|| format!("move old {} aside", out_dir.display()));
+        }
+        if let Err(e) = fs::rename(&stage_path, out_dir) {
+            let _ = fs::rename(&backup_path, out_dir);
+            let _ = fs::remove_dir_all(&stage_path);
+            return Err(e).with_context(|| format!("publish {}", out_dir.display()));
+        }
+        // New batch is already live at out_dir; warn rather than failing if cleanup hits an error.
+        if let Err(e) = fs::remove_dir_all(&backup_path) {
+            eprintln!(
+                "warning: failed to remove replaced batch backup {}: {e}",
+                backup_path.display()
+            );
+        }
+    } else {
+        // Fallback when parent is read-only: strictly remove stale artifacts (propagating errors),
+        // then publish the three files in place.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(out_dir, fs::Permissions::from_mode(0o700))
+                .with_context(|| format!("chmod 0700 {}", out_dir.display()))?;
+        }
+        for stale in ["labels", "server-upload"] {
+            let p = out_dir.join(stale);
+            match fs::symlink_metadata(&p) {
+                Ok(m) if m.file_type().is_dir() && !m.file_type().is_symlink() => {
+                    fs::remove_dir_all(&p)
+                        .with_context(|| format!("remove stale {}", p.display()))?;
+                }
+                Ok(_) => {
+                    fs::remove_file(&p).with_context(|| format!("remove stale {}", p.display()))?;
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => return Err(e).with_context(|| format!("stat stale {}", p.display())),
+            }
+        }
+        fs::rename(&stage_units, &final_units)
+            .with_context(|| format!("publish {}", final_units.display()))?;
+        fs::rename(&stage_secrets, &final_secrets)
+            .with_context(|| format!("publish {}", final_secrets.display()))?;
+        fs::rename(&stage_meta, &final_meta)
+            .with_context(|| format!("publish {}", final_meta.display()))?;
+    }
+
+    if let Ok(dir) = OpenOptions::new().read(true).open(out_dir) {
+        let _ = dir.sync_all();
+    }
+    if stage_in_parent {
+        if let Ok(pdir) = OpenOptions::new().read(true).open(stage_parent) {
+            let _ = pdir.sync_all();
+        }
+    }
+    Ok(())
+}
+
 /// Generates a new serialized batch streaming in O(1) RAM:
 /// - `units.csv` (`unit_id_hex,claim_hash_hex`, safe to upload to backend)
 /// - `batch.json` (metadata + `batch_root` + `batch_id` bound to `batch_root`)
@@ -45,6 +206,7 @@ pub fn provision_batch(cfg: &ProvisionConfig) -> Result<ProvisionResult> {
     if cfg.units == 0 || cfg.units > MAX_BATCH_UNITS {
         bail!("units must be in 1..={MAX_BATCH_UNITS}, got {}", cfg.units);
     }
+    validate_out_dir_path(&cfg.out_dir)?;
     let label = validate_batch_label(&cfg.label)
         .with_context(|| format!("invalid batch label {:?}", cfg.label))?;
 
@@ -76,52 +238,7 @@ pub fn provision_batch(cfg: &ProvisionConfig) -> Result<ProvisionResult> {
         }
     }
 
-    // Prefer staging in the parent directory so BOTH fresh creation and --force overwrite
-    // publish atomically via directory rename (preventing torn 3-file overwrites and stale labels).
-    let parent_opt = cfg
-        .out_dir
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .or_else(|| {
-            if cfg.out_dir != Path::new("/") && cfg.out_dir != Path::new(".") {
-                Some(Path::new("."))
-            } else {
-                None
-            }
-        });
-
-    let mut stage_builder = tempfile::Builder::new();
-    stage_builder.prefix(".provision-stage-");
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        stage_builder.permissions(fs::Permissions::from_mode(0o700));
-    }
-
-    let (stage, stage_in_parent, stage_parent) = if !out_exists {
-        let parent = parent_opt.unwrap_or_else(|| Path::new("."));
-        fs::create_dir_all(parent).with_context(|| format!("mkdir {}", parent.display()))?;
-        let s = stage_builder
-            .tempdir_in(parent)
-            .context("create staging directory")?;
-        (s, true, parent.to_path_buf())
-    } else if let Some(parent) = parent_opt {
-        match stage_builder.tempdir_in(parent) {
-            Ok(s) => (s, true, parent.to_path_buf()),
-            Err(_) => {
-                // Fallback when parent is read-only (e.g. mount point): stage inside out_dir.
-                let s = stage_builder
-                    .tempdir_in(&cfg.out_dir)
-                    .context("create staging directory")?;
-                (s, false, cfg.out_dir.clone())
-            }
-        }
-    } else {
-        let s = stage_builder
-            .tempdir_in(&cfg.out_dir)
-            .context("create staging directory")?;
-        (s, false, cfg.out_dir.clone())
-    };
+    let (stage, stage_in_parent, stage_parent) = prepare_staging_dir(&cfg.out_dir, out_exists)?;
 
     let stage_units = stage.path().join("units.csv");
     let stage_secrets = stage.path().join("secrets.tsv");
@@ -157,85 +274,20 @@ pub fn provision_batch(cfg: &ProvisionConfig) -> Result<ProvisionResult> {
     let stage_meta = stage.path().join("batch.json");
     atomic_write_file(&stage_meta, &batch_json_bytes, 0o600).context("write batch.json")?;
 
-    let final_units = cfg.out_dir.join("units.csv");
-    let final_secrets = cfg.out_dir.join("secrets.tsv");
-    let final_meta = cfg.out_dir.join("batch.json");
-
-    if !out_exists {
-        let stage_path = stage.keep();
-        if let Err(e) = fs::rename(&stage_path, &cfg.out_dir) {
-            let _ = fs::remove_dir_all(&stage_path);
-            return Err(e).with_context(|| format!("publish {}", cfg.out_dir.display()));
-        }
-    } else if stage_in_parent {
-        // Atomic directory swap for --force overwrite: move old dir aside, rename staged dir in,
-        // then remove the old directory (restoring on rename failure).
-        let backup_holder = tempfile::Builder::new()
-            .prefix(".provision-old-")
-            .tempdir_in(&stage_parent)
-            .context("reserve backup directory slot")?;
-        let backup_path = backup_holder.keep();
-        fs::remove_dir(&backup_path)
-            .with_context(|| format!("prepare backup slot {}", backup_path.display()))?;
-
-        let stage_path = stage.keep();
-        if let Err(e) = fs::rename(&cfg.out_dir, &backup_path) {
-            let _ = fs::remove_dir_all(&stage_path);
-            return Err(e).with_context(|| format!("move old {} aside", cfg.out_dir.display()));
-        }
-        if let Err(e) = fs::rename(&stage_path, &cfg.out_dir) {
-            let _ = fs::rename(&backup_path, &cfg.out_dir);
-            let _ = fs::remove_dir_all(&stage_path);
-            return Err(e).with_context(|| format!("publish {}", cfg.out_dir.display()));
-        }
-        fs::remove_dir_all(&backup_path)
-            .with_context(|| format!("remove replaced batch backup {}", backup_path.display()))?;
-    } else {
-        // Fallback when parent is read-only: strictly remove stale artifacts (propagating errors),
-        // then publish the three files in place.
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            fs::set_permissions(&cfg.out_dir, fs::Permissions::from_mode(0o700))
-                .with_context(|| format!("chmod 0700 {}", cfg.out_dir.display()))?;
-        }
-        for stale in ["labels", "server-upload"] {
-            let p = cfg.out_dir.join(stale);
-            match fs::symlink_metadata(&p) {
-                Ok(m) if m.file_type().is_dir() && !m.file_type().is_symlink() => {
-                    fs::remove_dir_all(&p)
-                        .with_context(|| format!("remove stale {}", p.display()))?;
-                }
-                Ok(_) => {
-                    fs::remove_file(&p).with_context(|| format!("remove stale {}", p.display()))?;
-                }
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                Err(e) => return Err(e).with_context(|| format!("stat stale {}", p.display())),
-            }
-        }
-        fs::rename(&stage_units, &final_units)
-            .with_context(|| format!("publish {}", final_units.display()))?;
-        fs::rename(&stage_secrets, &final_secrets)
-            .with_context(|| format!("publish {}", final_secrets.display()))?;
-        fs::rename(&stage_meta, &final_meta)
-            .with_context(|| format!("publish {}", final_meta.display()))?;
-    }
-
-    if let Ok(dir) = OpenOptions::new().read(true).open(&cfg.out_dir) {
-        let _ = dir.sync_all();
-    }
-    if stage_in_parent {
-        if let Ok(pdir) = OpenOptions::new().read(true).open(&stage_parent) {
-            let _ = pdir.sync_all();
-        }
-    }
+    publish_staged_batch(
+        &cfg.out_dir,
+        out_exists,
+        stage,
+        stage_in_parent,
+        &stage_parent,
+    )?;
 
     Ok(ProvisionResult {
         meta,
         out_dir: cfg.out_dir.clone(),
-        units_csv: final_units,
-        secrets_tsv: final_secrets,
-        batch_json: final_meta,
+        units_csv: cfg.out_dir.join("units.csv"),
+        secrets_tsv: cfg.out_dir.join("secrets.tsv"),
+        batch_json: cfg.out_dir.join("batch.json"),
     })
 }
 
@@ -389,5 +441,23 @@ mod tests {
             res.meta.batch_root.as_bytes(),
             &proof0
         ));
+
+        // --force atomically swaps the directory and removes stale subdirectories (e.g. labels/)
+        let stale_labels = out.join("labels");
+        fs::create_dir_all(&stale_labels).expect("mkdir stale labels");
+        fs::write(stale_labels.join("stale.pdf"), b"old").expect("write stale");
+        let mut force_cfg = cfg.clone();
+        force_cfg.force = true;
+        force_cfg.units = 5;
+        let res2 = provision_batch(&force_cfg).expect("force overwrite");
+        assert_eq!(res2.meta.units, 5);
+        assert!(!stale_labels.exists());
+
+        // Trailing '.' / '..' / root out_dir must be rejected
+        for bad in [".", "..", "foo/.", "foo/..", "/"] {
+            let mut bad_cfg = cfg.clone();
+            bad_cfg.out_dir = PathBuf::from(bad);
+            assert!(provision_batch(&bad_cfg).is_err(), "expected err for {bad}");
+        }
     }
 }
