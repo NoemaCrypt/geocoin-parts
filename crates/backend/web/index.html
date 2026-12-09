@@ -201,7 +201,8 @@
   .verdict--bad b { color: #ff7b72; }
   .verdict--celebrate { display: block; border-color: rgba(76, 175, 80, 0.7); background: var(--ok-soft); box-shadow: inset 0 0 0 1px var(--gold-soft); }
   .verdict--celebrate b { color: #6fd374; font-size: 16px; }
-  html[data-theme="light"] .verdict--ok b { color: #2e7d32; }
+  html[data-theme="light"] .verdict--ok b,
+  html[data-theme="light"] .verdict--celebrate b { color: #2e7d32; }
   html[data-theme="light"] .verdict--warn b { color: #9a7a00; }
   html[data-theme="light"] .verdict--bad b { color: #b23434; }
 
@@ -295,7 +296,7 @@
       <span>GeoCoin&nbsp;<small>Parts</small></span>
     </a>
     <div class="header-spacer"></div>
-    <span class="net-chip" data-i18n="netChip"><i></i>verification node</span>
+    <span class="net-chip"><i></i><span data-i18n="netChip">verification node</span></span>
     <div class="language-switcher" data-language-switcher>
       <button class="icon-control icon-control--wide" type="button" aria-expanded="false" aria-haspopup="menu" data-language-toggle>
         <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3.5 12h17M12 3c2.4 2.5 3.6 5.5 3.6 9S14.4 18.5 12 21c-2.4-2.5-3.6-5.5-3.6-9S9.6 5.5 12 3Z"/></svg>
@@ -358,7 +359,7 @@
         <span data-i18n="btnCheck">Проверить</span>
       </button>
       <!--DEMO-SCAN-BEGIN-->
-      <button class="action-link action-link--gold" onclick="demoScan()">
+      <button class="action-link action-link--gold" id="btnDemo" onclick="demoScan()">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8V5a2 2 0 0 1 2-2h3M16 3h3a2 2 0 0 1 2 2v3M21 16v3a2 2 0 0 1-2 2h-3M8 21H5a2 2 0 0 1-2-2v-3"/><path d="M12 8v4l2.5 2.5"/></svg>
         <span data-i18n="btnDemo">Демо-скан</span>
       </button>
@@ -631,8 +632,22 @@ document.querySelector('[data-theme-toggle]').addEventListener('click', () => {
 let cur = 'ru';
 let lastState = null;
 let lastStatusOverride = null;
+let lastBatchData = null;
 let inBatchView = false;
 let currentBatchId = null;
+
+function clearUnitView() {
+  lastState = null;
+  document.getElementById('scans').textContent = '–';
+  document.getElementById('scans24').textContent = '–';
+  document.getElementById('risk').textContent = '–';
+  document.getElementById('flags').innerHTML = '';
+  document.getElementById('meta').innerHTML = '';
+  document.getElementById('custodyCard').style.display = 'none';
+  document.getElementById('redeemCard').style.display = 'none';
+  const statsBox = document.querySelector('.stats');
+  if (statsBox) statsBox.hidden = false;
+}
 
 function showStatusOverride(cls, i18nKey, fallbackText) {
   lastStatusOverride = { cls, i18nKey: i18nKey || null, fallbackText: fallbackText || '' };
@@ -641,6 +656,17 @@ function showStatusOverride(cls, i18nKey, fallbackText) {
   el.className = 'verdict ' + cls;
   const msg = i18nKey ? t(i18nKey) : fallbackText;
   el.innerHTML = '<b>' + esc(msg) + '</b>';
+}
+
+function showHttpError(status, body, badCls, fallbackKey) {
+  if (status === 429) {
+    showStatusOverride('verdict--warn', 'errRateLimited');
+  } else if (status >= 500 || (!body || !body.message)) {
+    if (fallbackKey) showStatusOverride(badCls || 'verdict--warn', fallbackKey);
+    else showStatusOverride('verdict--warn', 'errTransient');
+  } else {
+    showStatusOverride(badCls || 'verdict--warn', null, body.message);
+  }
 }
 
 function fmtStamp(ts) {
@@ -674,10 +700,14 @@ function applyLocale(lang) {
     applyLocale(b.dataset.locale);
   }));
   if (inBatchView && currentBatchId) {
-    batchPage(currentBatchId);
+    if (lastBatchData && lastBatchData.id === currentBatchId) {
+      renderBatch(lastBatchData.data);
+    } else {
+      batchPage(currentBatchId);
+    }
   } else {
     if (lastState) {
-      render(lastState.st, lastState.extraMsg, lastState.ok, lastState.celebrate);
+      render(lastState.st, lastState.ok, lastState.celebrate);
     }
     if (lastStatusOverride) {
       showStatusOverride(lastStatusOverride.cls, lastStatusOverride.i18nKey, lastStatusOverride.fallbackText);
@@ -720,6 +750,7 @@ async function check() {
   if (!id) return;
   inBatchView = false;
   currentBatchId = null;
+  lastBatchData = null;
   lastStatusOverride = null;
   document.querySelector('.hero h1').textContent = t('h1');
   const btn = document.getElementById('btnCheck');
@@ -728,13 +759,13 @@ async function check() {
     const r = await fetch('/api/unit/' + encodeURIComponent(id));
     const st = await readJsonSafe(r);
     if (!r.ok || !st || typeof st.found !== 'boolean') {
-      if (r.status === 429) showStatusOverride('verdict--warn', 'errRateLimited');
-      else if (r.status >= 500 || !st || !st.message) showStatusOverride('verdict--warn', 'errTransient');
-      else showStatusOverride('verdict--warn', null, st.message);
+      clearUnitView();
+      showHttpError(r.status, st, 'verdict--warn', 'errTransient');
       return;
     }
     render(st);
   } catch (e) {
+    clearUnitView();
     showStatusOverride('verdict--warn', 'errTransient');
   } finally {
     btn.disabled = false;
@@ -745,28 +776,30 @@ async function check() {
 async function demoScan() {
   const id = document.getElementById('unit').value.trim().toLowerCase();
   if (!id) return alert(t('alertUnit'));
+  inBatchView = false;
+  currentBatchId = null;
+  lastBatchData = null;
   lastStatusOverride = null;
+  document.querySelector('.hero h1').textContent = t('h1');
+  const btn = document.getElementById('btnDemo');
+  if (btn) btn.disabled = true;
   const twoHoursAgo = Math.floor(Date.now()/1000) - 7200;
   try {
     const first = await post('/api/scan', {unit_id: id, lat: MINSK.lat, lon: MINSK.lon, ts: twoHoursAgo});
     if (!first.ok) {
-      if (first.status === 429) showStatusOverride('verdict--warn', 'errRateLimited');
-      else if (first.status >= 500) showStatusOverride('verdict--warn', 'errTransient');
-      else showStatusOverride('verdict--bad', null, (first.body && first.body.message) || ('HTTP ' + first.status));
+      showHttpError(first.status, first.body, 'verdict--bad');
       return;
     }
     const res = await post('/api/scan', {unit_id: id, lat: ALMATY.lat, lon: ALMATY.lon});
     if (res.ok && res.body && typeof res.body.scans_total === 'number') {
       render(res.body);
-    } else if (res.status === 429) {
-      showStatusOverride('verdict--warn', 'errRateLimited');
-    } else if (res.status >= 500) {
-      showStatusOverride('verdict--warn', 'errTransient');
     } else {
-      showStatusOverride('verdict--bad', null, (res.body && res.body.message) || ('HTTP ' + res.status));
+      showHttpError(res.status, res.body, 'verdict--bad');
     }
   } catch (e) {
     showStatusOverride('verdict--warn', 'errTransient');
+  } finally {
+    if (btn) btn.disabled = false;
   }
 }
 <!--DEMO-SCAN-END-->
@@ -785,28 +818,31 @@ async function redeem() {
     const res = await post('/api/redeem', {unit_id: id, claim_code: code});
     if (res.body && res.body.ok && res.body.unit) {
       document.getElementById('code').value = '';
-      render(res.body.unit, null, true, true);
+      render(res.body.unit, true, true);
       return;
     }
-    if (res.status === 429) {
-      showStatusOverride('verdict--warn', 'errRateLimited');
-      return;
-    }
-    if (res.status >= 500) {
-      showStatusOverride('verdict--warn', 'errTransient');
+    if (res.status === 429 || res.status >= 500) {
+      showHttpError(res.status, res.body, 'verdict--warn', 'errTransient');
       return;
     }
     const err = (res.body && res.body.error) || '';
     if (err === 'UNIT_ALREADY_SPENT') {
       document.getElementById('code').value = '';
     }
+    let refreshedUnit = null;
     try {
       const r = await fetch('/api/unit/' + encodeURIComponent(id));
       const st = await readJsonSafe(r);
-      if (r.ok && st && typeof st.found === 'boolean') render(st, null, false);
+      if (r.ok && st && typeof st.found === 'boolean') {
+        refreshedUnit = st;
+        render(st, false);
+      }
     } catch (e) {}
-    if (err === 'UNIT_ALREADY_SPENT') showStatusOverride('verdict--bad', 'redeemRepeat');
-    else if (err === 'BAD_CLAIM_CODE') showStatusOverride('verdict--bad', 'redeemBadCode');
+    if (err === 'UNIT_ALREADY_SPENT') {
+      if (!(refreshedUnit && refreshedUnit.status === 'redeemed' && refreshedUnit.redeemed_at)) {
+        showStatusOverride('verdict--bad', 'redeemRepeat');
+      }
+    } else if (err === 'BAD_CLAIM_CODE') showStatusOverride('verdict--bad', 'redeemBadCode');
     else if (err === 'UNIT_NOT_FOUND') showStatusOverride('verdict--bad', 'redeemUnknown');
     else if (res.body && res.body.message) showStatusOverride('verdict--bad', null, res.body.message);
     else showStatusOverride('verdict--warn', 'errTransient');
@@ -831,8 +867,8 @@ function placeName(p, z) {
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 
-function render(st, extraMsg, ok, celebrate) {
-  lastState = {st, extraMsg, ok, celebrate};
+function render(st, ok, celebrate) {
+  lastState = {st, ok, celebrate};
   if (!st) return;
   const flags = Array.isArray(st.flags) ? st.flags : [];
   document.getElementById('scans').textContent = st.scans_total ?? '–';
@@ -932,6 +968,30 @@ function render(st, extraMsg, ok, celebrate) {
   meta.innerHTML = metaHtml;
 }
 
+function renderBatch(d) {
+  const el = document.getElementById('status');
+  el.style.display = 'block';
+  el.className = 'verdict verdict--ok';
+  const titleLabel = d.label || (String(d.batch_id || '').slice(0, 12) + '…');
+  let html = '<b>' + esc(titleLabel) + '</b><br>';
+  if (d.item) html += esc(d.item) + ' · ';
+  html += esc(d.units) + ' ' + esc(t('units')) + '<br>batch_root: <code>' + esc(d.batch_root) + '</code>';
+  if (d.issue_address) html += '<br>' + esc(t('batchIssued')) + ' <code>' + esc(d.issue_address) + '</code>';
+  if (d.recipient_name || d.recipient_address)
+    html += '<br>' + esc(t('batchRecipient')) + ' <code>' + [d.recipient_name, d.recipient_address].filter(Boolean).map(esc).join(', ') + '</code>';
+  const a = d.anchor;
+  html += '<br>' + esc(t('sealedIn')) + ' ';
+  if (a) {
+    html += '<b>' + esc(t('sealedCheck')) + ' #' + esc(a.checkpoint) + '</b> · tx <code>' + esc(String(a.txid || '').slice(0, 12)) + '…</code>';
+    if (isHex64(a.txid)) {
+      html += ' · <a href="https://explorer.geocoin.network/tx/' + encodeURIComponent(a.txid) + '" target="_blank" rel="noopener noreferrer">' + esc(t('sealedInExplorer')) + '</a>';
+    }
+  } else {
+    html += '<i>' + esc(t('sealedPending')) + '</i>';
+  }
+  el.innerHTML = html;
+}
+
 async function batchPage(id) {
   inBatchView = true;
   currentBatchId = id;
@@ -944,54 +1004,33 @@ async function batchPage(id) {
   document.getElementById('meta').innerHTML = '';
   document.getElementById('redeemCard').style.display = 'none';
   document.getElementById('custodyCard').style.display = 'none';
-  const el = document.getElementById('status');
-  el.style.display = 'block';
   try {
     const res = await fetch('/api/batch/' + encodeURIComponent(id));
     const d = await readJsonSafe(res);
-    if (res.status === 429) {
-      el.className = 'verdict verdict--warn';
-      el.innerHTML = '<b>' + esc(t('errRateLimited')) + '</b>';
-      return;
-    }
-    if (res.status >= 500) {
-      el.className = 'verdict verdict--warn';
-      el.innerHTML = '<b>' + esc(t('errTransient')) + '</b>';
+    if (res.status === 429 || res.status >= 500) {
+      showHttpError(res.status, d, 'verdict--warn', 'errTransient');
       return;
     }
     if (!res.ok || !d.ok) {
-      el.className = 'verdict verdict--bad';
-      el.innerHTML = '<b>' + esc(d.message || t('vNotFound')) + '</b>';
+      showStatusOverride('verdict--bad', d.message ? null : 'vNotFound', d.message || '');
       return;
     }
-    el.className = 'verdict verdict--ok';
-    const titleLabel = d.label || (String(d.batch_id || '').slice(0, 12) + '…');
-    let html = '<b>' + esc(titleLabel) + '</b><br>';
-    if (d.item) html += esc(d.item) + ' · ';
-    html += esc(d.units) + ' ' + esc(t('units')) + '<br>batch_root: <code>' + esc(d.batch_root) + '</code>';
-    if (d.issue_address) html += '<br>' + esc(t('batchIssued')) + ' <code>' + esc(d.issue_address) + '</code>';
-    if (d.recipient_name || d.recipient_address)
-      html += '<br>' + esc(t('batchRecipient')) + ' <code>' + [d.recipient_name, d.recipient_address].filter(Boolean).map(esc).join(', ') + '</code>';
-    const a = d.anchor;
-    html += '<br>' + esc(t('sealedIn')) + ' ';
-    if (a) {
-      html += '<b>' + esc(t('sealedCheck')) + ' #' + esc(a.checkpoint) + '</b> · tx <code>' + esc(String(a.txid || '').slice(0, 12)) + '…</code>';
-      if (isHex64(a.txid)) {
-        html += ' · <a href="https://explorer.geocoin.network/tx/' + encodeURIComponent(a.txid) + '" target="_blank" rel="noopener noreferrer">' + esc(t('sealedInExplorer')) + '</a>';
-      }
-    } else {
-      html += '<i>' + esc(t('sealedPending')) + '</i>';
-    }
-    el.innerHTML = html;
+    lastBatchData = { id, data: d };
+    renderBatch(d);
   } catch (e) {
-    el.className = 'verdict verdict--warn';
-    el.innerHTML = '<b>' + esc(t('errTransient')) + '</b>';
+    showStatusOverride('verdict--warn', 'errTransient');
   }
 }
 
 async function deepLink() {
   const p = location.pathname;
   const h = location.hash ? location.hash.slice(1) : '';
+  const prefillCodeIfIssued = (code) => {
+    if (code && lastState && lastState.st && lastState.st.found && lastState.st.status === 'issued') {
+      document.getElementById('code').value = code;
+      document.getElementById('code').focus();
+    }
+  };
   // Preferred fragment link: /r#u=<64-hex>&c=<Base58> (claim_code never enters HTTP logs!)
   if (p === '/r' || p === '/r/' || p === '/') {
     const params = new URLSearchParams(h);
@@ -1003,10 +1042,7 @@ async function deepLink() {
         try { history.replaceState(null, '', '/u/' + u); } catch {}
       }
       await check();
-      if (c) {
-        document.getElementById('code').value = c;
-        document.getElementById('code').focus();
-      }
+      prefillCodeIfIssued(c);
       return;
     }
   }
@@ -1026,27 +1062,12 @@ async function deepLink() {
         try { history.replaceState(null, '', '/u/' + d.unit_id); } catch {}
         document.getElementById('unit').value = d.unit_id;
         await check();
-        document.getElementById('code').value = code;
-        document.getElementById('code').focus();
+        prefillCodeIfIssued(code);
       } else {
-        const el = document.getElementById('status');
-        el.style.display = 'block';
-        if (res.status === 429) {
-          el.className = 'verdict verdict--warn';
-          el.innerHTML = '<b>' + esc(t('errRateLimited')) + '</b>';
-        } else if (res.status >= 500) {
-          el.className = 'verdict verdict--warn';
-          el.innerHTML = '<b>' + esc(t('errTransient')) + '</b>';
-        } else {
-          el.className = 'verdict verdict--bad';
-          el.innerHTML = '<b>' + esc(t('redeemUnknown')) + '</b>';
-        }
+        showHttpError(res.status, d, 'verdict--bad', 'redeemUnknown');
       }
     } catch (e) {
-      const el = document.getElementById('status');
-      el.style.display = 'block';
-      el.className = 'verdict verdict--warn';
-      el.innerHTML = '<b>' + esc(t('errTransient')) + '</b>';
+      showStatusOverride('verdict--warn', 'errTransient');
     }
     return;
   }

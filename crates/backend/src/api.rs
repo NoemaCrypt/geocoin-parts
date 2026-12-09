@@ -12,22 +12,30 @@ use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
+use geocoin_parts_core::server::{
+    SecurityHeaders, check_bearer_auth, check_csrf_headers, check_loopback_host,
+    require_json_content_type,
+};
 use geocoin_parts_core::{
-    Coords, DealerZone, FinanceBatchState, Hash32, ScanRecord, ScanSource, canonicalize_claim_code,
-    evaluate,
+    Coords, DealerZone, FinanceBatchState, Hash32, ScanRecord, ScanSource, evaluate,
+    is_safe_asset_path, mime_for_asset_path, validate_claim_code,
 };
 use ipnet::IpNet;
 use rust_embed::RustEmbed;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use subtle::ConstantTimeEq;
 use zeroize::Zeroizing;
 
 use crate::db::{
     BackendStore, BatchLookupError, BatchSeal, CustodyError, RedeemError, validate_dealer_zone,
 };
-use crate::node::Anchorer;
+use crate::node::{Anchorer, AnchorerError};
 use crate::scanlimit::{RateLimiter, ReplayCache, client_ip, rate_limit_ip_key, verify_scan_token};
+
+const BACKEND_SEC_HEADERS: SecurityHeaders = SecurityHeaders::new(
+    "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; form-action 'self'; frame-ancestors 'none'; base-uri 'self'",
+    "geolocation=(self), camera=(), microphone=()",
+);
 
 #[derive(RustEmbed)]
 #[folder = "web/"]
@@ -38,6 +46,7 @@ pub struct ServerConfig {
     pub demo_scan: bool,
     pub admin_token: Option<Zeroizing<String>>,
     pub allow_insecure_dev_admin: bool,
+    pub allowed_hosts: Option<Vec<String>>,
     pub scan_key: Option<Zeroizing<Vec<u8>>>,
     pub scan_limit_unit: usize,
     pub scan_limit_ip: usize,
@@ -54,6 +63,7 @@ pub struct AppState {
     pub rendered_index: String,
     pub admin_token: Option<Zeroizing<String>>,
     pub allow_insecure_dev_admin: bool,
+    pub allowed_hosts: Option<Vec<String>>,
     pub scan_key: Option<Zeroizing<Vec<u8>>>,
     pub trusted_proxies: Vec<IpNet>,
     pub scan_limit_unit: RateLimiter,
@@ -74,11 +84,16 @@ impl AppState {
                 anyhow::bail!("unknown brand profile {b:?}");
             }
         }
-        if let Some(ref tok) = cfg.admin_token {
-            if tok.trim().is_empty() {
-                anyhow::bail!("admin_token must not be empty");
+        let admin_token = match cfg.admin_token {
+            Some(tok) => {
+                let trimmed = tok.trim().to_string();
+                if trimmed.is_empty() {
+                    anyhow::bail!("admin_token must not be empty");
+                }
+                Some(Zeroizing::new(trimmed))
             }
-        }
+            None => None,
+        };
         let raw_html = WebAssets::get("index.html")
             .ok_or_else(|| anyhow::anyhow!("missing embedded web/index.html"))?;
         let mut html = String::from_utf8(raw_html.data.into_owned())?;
@@ -95,8 +110,9 @@ impl AppState {
             brand: cfg.brand,
             demo_scan: cfg.demo_scan,
             rendered_index: html,
-            admin_token: cfg.admin_token,
+            admin_token,
             allow_insecure_dev_admin: cfg.allow_insecure_dev_admin,
+            allowed_hosts: cfg.allowed_hosts,
             scan_key: cfg.scan_key,
             trusted_proxies: cfg.trusted_proxies,
             scan_limit_unit: RateLimiter::new(cfg.scan_limit_window, cfg.scan_limit_unit),
@@ -172,60 +188,50 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/batch/{id}", get(handle_web_index))
         .route("/brand/{*file}", get(handle_brand_asset))
         .route("/assets/{*file}", get(handle_static_asset))
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            host_guard_middleware,
+        ))
         .layer(middleware::from_fn(sec_headers_middleware))
         .layer(DefaultBodyLimit::max(64 * 1024))
         .with_state(state)
 }
 
-async fn sec_headers_middleware(req: Request, next: Next) -> Response {
-    let resp = next.run(req).await;
-    with_sec_headers(resp, false)
+async fn host_guard_middleware(
+    State(state): State<Arc<AppState>>,
+    req: Request,
+    next: Next,
+) -> Response {
+    if let Some(ref allowed) = state.allowed_hosts {
+        if !check_loopback_host(req.headers(), allowed) {
+            return json_err(
+                StatusCode::FORBIDDEN,
+                "INVALID_HOST",
+                "Host header rejected (loopback dev-admin protection)",
+            );
+        }
+    }
+    next.run(req).await
 }
 
-fn with_sec_headers(mut resp: Response, no_store: bool) -> Response {
-    let h = resp.headers_mut();
-    h.insert(
-        header::X_CONTENT_TYPE_OPTIONS,
-        HeaderValue::from_static("nosniff"),
-    );
-    h.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
-    h.insert(
-        header::REFERRER_POLICY,
-        HeaderValue::from_static("no-referrer"),
-    );
-    h.insert(
-        header::CONTENT_SECURITY_POLICY,
-        HeaderValue::from_static(
-            "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; form-action 'self'; frame-ancestors 'none'; base-uri 'self'",
-        ),
-    );
-    if no_store {
-        h.insert(
+async fn sec_headers_middleware(req: Request, next: Next) -> Response {
+    let path = req.uri().path().to_string();
+    let mut resp = next.run(req).await;
+    BACKEND_SEC_HEADERS.apply(resp.headers_mut());
+    if !resp.headers().contains_key(header::CACHE_CONTROL)
+        && (path.starts_with("/api/")
+            || path == "/healthz"
+            || path == "/r"
+            || path.starts_with("/r/")
+            || resp.status().is_client_error()
+            || resp.status().is_server_error())
+    {
+        resp.headers_mut().insert(
             header::CACHE_CONTROL,
             HeaderValue::from_static("no-store, max-age=0"),
         );
     }
     resp
-}
-
-fn check_sec_fetch_site(headers: &HeaderMap) -> Result<(), Response> {
-    for raw in headers.get_all("sec-fetch-site") {
-        let Ok(sfs) = raw.to_str() else {
-            return Err(json_err(
-                StatusCode::FORBIDDEN,
-                "CSRF_BLOCKED",
-                "Invalid Sec-Fetch-Site header",
-            ));
-        };
-        if sfs != "same-origin" && sfs != "none" {
-            return Err(json_err(
-                StatusCode::FORBIDDEN,
-                "CSRF_BLOCKED",
-                "Cross-site POST request blocked",
-            ));
-        }
-    }
-    Ok(())
 }
 
 fn parse_json_body<T: serde::de::DeserializeOwned>(body: &Bytes) -> Result<T, Response> {
@@ -239,49 +245,58 @@ fn parse_json_body<T: serde::de::DeserializeOwned>(body: &Bytes) -> Result<T, Re
 }
 
 fn json_err(code: StatusCode, err: &str, msg: &str) -> Response {
-    with_sec_headers(
-        (
-            code,
-            Json(json!({ "ok": false, "error": err, "message": msg })),
-        )
-            .into_response(),
-        true,
+    (
+        code,
+        Json(json!({ "ok": false, "error": err, "message": msg })),
     )
+        .into_response()
+}
+
+fn rate_limited_resp(code: &str, msg: &str, wait_secs: u64) -> Response {
+    let mut resp = json_err(StatusCode::TOO_MANY_REQUESTS, code, msg);
+    if let Ok(hv) = HeaderValue::from_str(&wait_secs.to_string()) {
+        resp.headers_mut().insert(header::RETRY_AFTER, hv);
+    }
+    resp
+}
+
+async fn run_blocking<T, F>(f: F) -> Result<T, Response>
+where
+    T: Send + 'static,
+    F: FnOnce() -> T + Send + 'static,
+{
+    tokio::task::spawn_blocking(f).await.map_err(|e| {
+        tracing::error!("blocking task failed: {e}");
+        json_err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "DB_ERROR",
+            "Internal error",
+        )
+    })
 }
 
 fn require_json_post(headers: &HeaderMap) -> Result<(), Response> {
-    let ct_ok = headers
-        .get(header::CONTENT_TYPE)
-        .and_then(|v| v.to_str().ok())
-        .and_then(|ct| ct.split(';').next())
-        .map(str::trim)
-        .is_some_and(|essence| essence.eq_ignore_ascii_case("application/json"));
-    if !ct_ok {
+    if !require_json_content_type(headers) {
         return Err(json_err(
             StatusCode::UNSUPPORTED_MEDIA_TYPE,
             "BAD_CONTENT_TYPE",
             "Content-Type: application/json required",
         ));
     }
-    check_sec_fetch_site(headers)
+    check_csrf_headers(headers).map_err(|msg| json_err(StatusCode::FORBIDDEN, "CSRF_BLOCKED", msg))
 }
 
 fn require_admin_auth(state: &AppState, headers: &HeaderMap) -> Result<(), Response> {
     if let Some(ref expected) = state.admin_token {
-        let auth = headers
-            .get(header::AUTHORIZATION)
-            .and_then(|v| v.to_str().ok())
-            .unwrap_or("");
-        let token = auth.strip_prefix("Bearer ").unwrap_or("").trim();
-        let ok = !expected.is_empty()
-            && token.len() == expected.len()
-            && bool::from(token.as_bytes().ct_eq(expected.as_bytes()));
-        if !ok {
-            return Err(json_err(
+        if !check_bearer_auth(headers, expected.as_str()) {
+            let mut resp = json_err(
                 StatusCode::UNAUTHORIZED,
                 "ADMIN_AUTH_REQUIRED",
                 "Valid Bearer admin token required",
-            ));
+            );
+            resp.headers_mut()
+                .insert(header::WWW_AUTHENTICATE, HeaderValue::from_static("Bearer"));
+            return Err(resp);
         }
         return Ok(());
     }
@@ -296,10 +311,7 @@ fn require_admin_auth(state: &AppState, headers: &HeaderMap) -> Result<(), Respo
 }
 
 async fn handle_healthz() -> Response {
-    with_sec_headers(
-        Json(json!({ "ok": true, "service": "geocoin-parts-backend" })).into_response(),
-        true,
-    )
+    Json(json!({ "ok": true, "service": "geocoin-parts-backend" })).into_response()
 }
 
 #[derive(Serialize)]
@@ -420,28 +432,6 @@ fn build_unit_state(state: &AppState, raw_id: &str, now: i64) -> Result<UnitStat
         )
     })?;
 
-    if st.spent {
-        return Ok(UnitStateResp {
-            unit_id: uid_hex,
-            found: true,
-            status: "redeemed".into(),
-            redeemed_at: st.redeemed_at,
-            batch_id: Some(bid.to_hex()),
-            batch_root: Some(meta.batch_root.to_hex()),
-            item: meta.item,
-            issue_address: meta.issue_address,
-            recipient_name: meta.recipient_name,
-            recipient_address: meta.recipient_address,
-            scans_total: 0,
-            scans_24h: 0,
-            risk_score: 100,
-            flags: vec!["already_redeemed".into()],
-            message: "Код уже был погашен. Высокий риск подделки (клонированная этикетка).".into(),
-            custody: None,
-            batch_anchor: seal,
-        });
-    }
-
     let custody = state.store.custody_for_unit(&uid, &bid).map_err(|_| {
         json_err(
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -449,7 +439,7 @@ fn build_unit_state(state: &AppState, raw_id: &str, now: i64) -> Result<UnitStat
             "Custody read error",
         )
     })?;
-    let scans = state.store.get_scans(&uid).map_err(|_| {
+    let (scans, scans_total) = state.store.get_scans(&uid).map_err(|_| {
         json_err(
             StatusCode::INTERNAL_SERVER_ERROR,
             "DB_ERROR",
@@ -497,6 +487,31 @@ fn build_unit_state(state: &AppState, raw_id: &str, now: i64) -> Result<UnitStat
         obj
     });
 
+    if st.spent {
+        let mut flags = Vec::with_capacity(verdict.flags.len() + 1);
+        flags.push("already_redeemed".into());
+        flags.extend(verdict.flags);
+        return Ok(UnitStateResp {
+            unit_id: uid_hex,
+            found: true,
+            status: "redeemed".into(),
+            redeemed_at: st.redeemed_at,
+            batch_id: Some(bid.to_hex()),
+            batch_root: Some(meta.batch_root.to_hex()),
+            item: meta.item,
+            issue_address: meta.issue_address,
+            recipient_name: meta.recipient_name,
+            recipient_address: meta.recipient_address,
+            scans_total,
+            scans_24h: verdict.scans_24h,
+            risk_score: 100,
+            flags,
+            message: "Код уже был погашен. Высокий риск подделки (клонированная этикетка).".into(),
+            custody: custody_json,
+            batch_anchor: seal,
+        });
+    }
+
     let msg = if verdict.flags.iter().any(|f| f == "custody_critical") {
         "КРИТИЧЕСКАЯ АНОМАЛИЯ: товар вне региона официального дистрибьютора и есть признаки клонирования. Рекомендовано расследование и freeze партии.".to_string()
     } else if verdict.flags.iter().any(|f| f == "geo_velocity") {
@@ -527,7 +542,7 @@ fn build_unit_state(state: &AppState, raw_id: &str, now: i64) -> Result<UnitStat
         issue_address: meta.issue_address,
         recipient_name: meta.recipient_name,
         recipient_address: meta.recipient_address,
-        scans_total: scans.len(),
+        scans_total,
         scans_24h: verdict.scans_24h,
         risk_score: verdict.score,
         flags: verdict.flags,
@@ -539,14 +554,9 @@ fn build_unit_state(state: &AppState, raw_id: &str, now: i64) -> Result<UnitStat
 
 async fn handle_unit(State(state): State<Arc<AppState>>, Path(id): Path<String>) -> Response {
     let now = chrono::Utc::now().timestamp();
-    match tokio::task::spawn_blocking(move || build_unit_state(&state, &id, now)).await {
-        Ok(Ok(st)) => with_sec_headers(Json(st).into_response(), true),
-        Ok(Err(resp)) => resp,
-        Err(_) => json_err(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "DB_ERROR",
-            "Internal error",
-        ),
+    match run_blocking(move || build_unit_state(&state, &id, now)).await {
+        Ok(Ok(st)) => Json(st).into_response(),
+        Ok(Err(resp)) | Err(resp) => resp,
     }
 }
 
@@ -555,19 +565,19 @@ async fn handle_proof(State(state): State<Arc<AppState>>, Path(id): Path<String>
         return json_err(StatusCode::BAD_REQUEST, "BAD_UNIT", "Invalid unit_id");
     };
     let store = state.store.clone();
-    match tokio::task::spawn_blocking(move || store.unit_proof(&uid)).await {
+    match run_blocking(move || store.unit_proof(&uid)).await {
         Ok(Ok(Some((bid, root, proof)))) => {
             let ph: Vec<String> = proof.iter().map(Hash32::to_hex).collect();
-            with_sec_headers(
+            (
+                [(header::CACHE_CONTROL, "public, max-age=300")],
                 Json(json!({
                     "ok": true,
                     "batch_id": bid.to_hex(),
                     "batch_root": root.to_hex(),
                     "proof": ph,
-                }))
-                .into_response(),
-                false,
+                })),
             )
+                .into_response()
         }
         Ok(Ok(None)) => json_err(StatusCode::NOT_FOUND, "UNIT_NOT_FOUND", "Unit not found"),
         Ok(Err(e)) => {
@@ -578,11 +588,7 @@ async fn handle_proof(State(state): State<Arc<AppState>>, Path(id): Path<String>
                 "Internal error",
             )
         }
-        Err(_) => json_err(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "DB_ERROR",
-            "Internal error",
-        ),
+        Err(resp) => resp,
     }
 }
 
@@ -594,36 +600,27 @@ async fn handle_unit_by_code(
 ) -> Response {
     let ip_key = rate_limit_ip_key(&client_ip(peer, &headers, &state.trusted_proxies));
     if let Err(wait) = state.code_lookup_limit_ip.allow(&ip_key) {
-        let mut resp = json_err(
-            StatusCode::TOO_MANY_REQUESTS,
+        return rate_limited_resp(
             "RATE_LIMITED",
             "Too many code lookup attempts; use /r#u=<unit>&c=<code> links",
+            wait,
         );
-        if let Ok(hv) = HeaderValue::from_str(&wait.to_string()) {
-            resp.headers_mut().insert(header::RETRY_AFTER, hv);
-        }
-        return resp;
     }
-    let canon = canonicalize_claim_code(&code);
-    if canon.len() < 16 || canon.len() > 64 {
+    let Ok(canon) = validate_claim_code(&code) else {
         return json_err(
             StatusCode::NOT_FOUND,
             "UNIT_NOT_FOUND",
             "Единица по коду не найдена.",
         );
-    }
-    // Offload linear scan to blocking pool so Tokio workers are never stalled.
+    };
     let store = state.store.clone();
-    match tokio::task::spawn_blocking(move || store.find_unit_by_code(&canon, 50_000)).await {
-        Ok(Ok(Some((uid, bid)))) => with_sec_headers(
-            Json(json!({
-                "ok": true,
-                "unit_id": uid.to_hex(),
-                "batch_id": bid.to_hex(),
-            }))
-            .into_response(),
-            true,
-        ),
+    match run_blocking(move || store.find_unit_by_code(&canon, 50_000)).await {
+        Ok(Ok(Some((uid, bid)))) => Json(json!({
+            "ok": true,
+            "unit_id": uid.to_hex(),
+            "batch_id": bid.to_hex(),
+        }))
+        .into_response(),
         Ok(Ok(None)) => json_err(
             StatusCode::NOT_FOUND,
             "UNIT_NOT_FOUND",
@@ -637,11 +634,7 @@ async fn handle_unit_by_code(
                 "Internal error",
             )
         }
-        Err(_) => json_err(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "DB_ERROR",
-            "Internal error",
-        ),
+        Err(resp) => resp,
     }
 }
 
@@ -654,7 +647,7 @@ async fn handle_batch(State(state): State<Arc<AppState>>, Path(id): Path<String>
         );
     };
     let store = state.store.clone();
-    let fetched = tokio::task::spawn_blocking(move || -> anyhow::Result<Option<_>> {
+    let fetched = run_blocking(move || -> anyhow::Result<Option<_>> {
         let Some(meta) = store.get_batch(&bid)? else {
             return Ok(None);
         };
@@ -679,13 +672,7 @@ async fn handle_batch(State(state): State<Arc<AppState>>, Path(id): Path<String>
                 "Storage error",
             );
         }
-        Err(_) => {
-            return json_err(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "DB_ERROR",
-                "Storage error",
-            );
-        }
+        Err(resp) => return resp,
     };
     let mut resp = json!({
         "ok": true,
@@ -701,7 +688,7 @@ async fn handle_batch(State(state): State<Arc<AppState>>, Path(id): Path<String>
     if let Some(s) = seal {
         resp["anchor"] = json!(s);
     }
-    with_sec_headers(Json(resp).into_response(), true)
+    Json(resp).into_response()
 }
 
 async fn handle_batch_finance(
@@ -721,51 +708,41 @@ async fn handle_batch_finance(
         );
     };
     let store = state.store.clone();
-    let fetched =
-        tokio::task::spawn_blocking(move || -> anyhow::Result<Option<FinanceBatchState>> {
-            let Some(meta) = store.get_batch(&bid)? else {
-                return Ok(None);
-            };
-            let redemptions = store.batch_redemptions(&bid)?;
-            let custody = store.finance_custody_for_batch(&bid)?;
-            Ok(Some(FinanceBatchState {
-                ok: true,
-                batch_id: bid.to_hex(),
-                label: meta.label,
-                item: meta.item,
-                units_total: meta.units,
-                units_redeemed: redemptions.len(),
-                custody,
-                redemptions,
-            }))
-        })
-        .await;
-    let payload = match fetched {
-        Ok(Ok(Some(p))) => p,
-        Ok(Ok(None)) => {
-            return json_err(
-                StatusCode::NOT_FOUND,
-                "BATCH_NOT_FOUND",
-                "Партия не найдена.",
-            );
-        }
+    let fetched = run_blocking(move || -> anyhow::Result<Option<FinanceBatchState>> {
+        let Some(meta) = store.get_batch(&bid)? else {
+            return Ok(None);
+        };
+        let redemptions = store.batch_redemptions(&bid)?;
+        let custody = store.finance_custody_for_batch(&bid)?;
+        Ok(Some(FinanceBatchState {
+            ok: true,
+            batch_id: bid.to_hex(),
+            label: meta.label,
+            item: meta.item,
+            units_total: meta.units,
+            units_redeemed: redemptions.len(),
+            custody,
+            redemptions,
+        }))
+    })
+    .await;
+    match fetched {
+        Ok(Ok(Some(p))) => Json(p).into_response(),
+        Ok(Ok(None)) => json_err(
+            StatusCode::NOT_FOUND,
+            "BATCH_NOT_FOUND",
+            "Партия не найдена.",
+        ),
         Ok(Err(e)) => {
             tracing::error!("handle_batch_finance storage error: {e}");
-            return json_err(
+            json_err(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "DB_ERROR",
                 "Storage error",
-            );
+            )
         }
-        Err(_) => {
-            return json_err(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "DB_ERROR",
-                "Storage error",
-            );
-        }
-    };
-    with_sec_headers(Json(payload).into_response(), true)
+        Err(resp) => resp,
+    }
 }
 
 #[derive(Deserialize)]
@@ -794,15 +771,11 @@ async fn handle_scan(
 
     // 1. Check IP rate limit FIRST before parsing JSON or touching DB.
     if let Err(wait) = state.scan_limit_ip.allow(&ip_key) {
-        let mut resp = json_err(
-            StatusCode::TOO_MANY_REQUESTS,
+        return rate_limited_resp(
             "SCAN_RATE_LIMITED",
             "слишком много сканов с этого адреса, попробуйте позже",
+            wait,
         );
-        if let Ok(hv) = HeaderValue::from_str(&wait.to_string()) {
-            resp.headers_mut().insert(header::RETRY_AFTER, hv);
-        }
-        return resp;
     }
 
     let req: ScanReq = match parse_json_body(&body) {
@@ -873,7 +846,9 @@ async fn handle_scan(
         None => server_now,
     };
 
-    // 4. Verify HMAC scanner token + replay protection when scan_key is configured.
+    // 4. Verify HMAC scanner token when scan_key is configured (replay insertion happens
+    //    AFTER unit existence & per-unit rate-limit checks so 404/429 do not burn valid tokens).
+    let mut verified_scan_token: Option<String> = None;
     if let Some(ref key) = state.scan_key {
         let token = headers
             .get("x-scan-token")
@@ -908,26 +883,22 @@ async fn handle_scan(
                 "подпись сканера не совпадает",
             );
         }
-        if !state.replay_cache.check_and_insert(&token) {
-            return json_err(
-                StatusCode::CONFLICT,
-                "SCAN_TOKEN_REPLAY",
-                "повторное использование токена сканера",
-            );
-        }
+        verified_scan_token = Some(token);
     }
 
-    // 5. Verify unit exists BEFORE consuming per-unit rate limiter or writing to SQLite.
+    // 5. Verify unit exists BEFORE consuming per-unit rate limiter, replay cache, or writing to SQLite.
     let store_check = state.store.clone();
-    let status = match tokio::task::spawn_blocking(move || store_check.unit_status(&uid)).await {
+    let status = match run_blocking(move || store_check.unit_status(&uid)).await {
         Ok(Ok(s)) => s,
-        _ => {
+        Ok(Err(e)) => {
+            tracing::error!("unit_status failed in handle_scan: {e}");
             return json_err(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "DB_ERROR",
                 "Storage error",
             );
         }
+        Err(resp) => return resp,
     };
     if !status.found {
         return json_err(
@@ -938,15 +909,21 @@ async fn handle_scan(
     }
 
     if let Err(wait) = state.scan_limit_unit.allow(&uid.to_hex()) {
-        let mut resp = json_err(
-            StatusCode::TOO_MANY_REQUESTS,
+        return rate_limited_resp(
             "SCAN_RATE_LIMITED",
             "слишком много сканов этой упаковки, попробуйте позже",
+            wait,
         );
-        if let Ok(hv) = HeaderValue::from_str(&wait.to_string()) {
-            resp.headers_mut().insert(header::RETRY_AFTER, hv);
+    }
+
+    if let Some(ref token) = verified_scan_token {
+        if !state.replay_cache.check_and_insert(token) {
+            return json_err(
+                StatusCode::CONFLICT,
+                "SCAN_TOKEN_REPLAY",
+                "повторное использование токена сканера",
+            );
         }
-        return resp;
     }
 
     let rec = ScanRecord {
@@ -958,7 +935,7 @@ async fn handle_scan(
     };
     let state_write = state.clone();
     let uid_hex = uid.to_hex();
-    match tokio::task::spawn_blocking(move || {
+    match run_blocking(move || {
         if let Err(e) = state_write.store.add_scan(&rec) {
             tracing::error!("add_scan error: {e}");
             return Err(json_err(
@@ -972,13 +949,8 @@ async fn handle_scan(
     })
     .await
     {
-        Ok(Ok(st)) => with_sec_headers(Json(st).into_response(), true),
-        Ok(Err(resp)) => resp,
-        Err(_) => json_err(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "DB_ERROR",
-            "Storage error",
-        ),
+        Ok(Ok(st)) => Json(st).into_response(),
+        Ok(Err(resp)) | Err(resp) => resp,
     }
 }
 
@@ -999,15 +971,11 @@ async fn handle_redeem(
     }
     let ip_key = rate_limit_ip_key(&client_ip(peer, &headers, &state.trusted_proxies));
     if let Err(wait) = state.redeem_limit_ip.allow(&ip_key) {
-        let mut resp = json_err(
-            StatusCode::TOO_MANY_REQUESTS,
+        return rate_limited_resp(
             "RATE_LIMITED",
             "Too many redemption attempts; retry later",
+            wait,
         );
-        if let Ok(hv) = HeaderValue::from_str(&wait.to_string()) {
-            resp.headers_mut().insert(header::RETRY_AFTER, hv);
-        }
-        return resp;
     }
 
     let req: RedeemReq = match parse_json_body(&body) {
@@ -1018,19 +986,18 @@ async fn handle_redeem(
     let Ok(uid) = Hash32::from_hex(&req.unit_id) else {
         return json_err(StatusCode::BAD_REQUEST, "BAD_UNIT", "Некорректный unit_id");
     };
-    let canon = Zeroizing::new(canonicalize_claim_code(&req.claim_code));
-    if canon.is_empty() || canon.len() > 64 {
+    let Ok(canon_raw) = validate_claim_code(&req.claim_code) else {
         return json_err(
             StatusCode::FORBIDDEN,
             "BAD_CLAIM_CODE",
             "Код не совпадает с заявленным хешем.",
         );
-    }
+    };
+    let canon = Zeroizing::new(canon_raw);
 
     let now = chrono::Utc::now().timestamp();
     let store_red = state.store.clone();
-    let redeem_res = tokio::task::spawn_blocking(move || store_red.redeem(&uid, &canon, now)).await;
-    match redeem_res {
+    match run_blocking(move || store_red.redeem(&uid, &canon, now)).await {
         Ok(Ok(_)) => {
             // Wake single coalescing background anchorer without spawning unbounded tasks.
             if let Some(ref anc) = state.anchorer {
@@ -1038,24 +1005,14 @@ async fn handle_redeem(
             }
             let uid_hex = uid.to_hex();
             let state_read = state.clone();
-            match tokio::task::spawn_blocking(move || build_unit_state(&state_read, &uid_hex, now))
-                .await
-            {
-                Ok(Ok(unit)) => with_sec_headers(
-                    Json(json!({
-                        "ok": true,
-                        "message": "Товар активирован первым владельцем. Жизненный цикл закрыт.",
-                        "unit": unit,
-                    }))
-                    .into_response(),
-                    true,
-                ),
-                Ok(Err(resp)) => resp,
-                Err(_) => json_err(
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    "DB_ERROR",
-                    "Internal error",
-                ),
+            match run_blocking(move || build_unit_state(&state_read, &uid_hex, now)).await {
+                Ok(Ok(unit)) => Json(json!({
+                    "ok": true,
+                    "message": "Товар активирован первым владельцем. Жизненный цикл закрыт.",
+                    "unit": unit,
+                }))
+                .into_response(),
+                Ok(Err(resp)) | Err(resp) => resp,
             }
         }
         Ok(Err(RedeemError::AlreadySpent)) => json_err(
@@ -1086,11 +1043,7 @@ async fn handle_redeem(
                 "Internal error",
             )
         }
-        Err(_) => json_err(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "INTERNAL",
-            "Internal error",
-        ),
+        Err(resp) => resp,
     }
 }
 
@@ -1113,6 +1066,8 @@ struct ZoneInput {
     country: String,
     #[serde(default)]
     name: serde_json::Value,
+    #[serde(default)]
+    names: BTreeMap<String, String>,
     lat: f64,
     lon: f64,
     #[serde(default)]
@@ -1124,10 +1079,10 @@ async fn handle_custody_transfer(
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
-    if let Err(r) = require_json_post(&headers) {
+    if let Err(r) = require_admin_auth(&state, &headers) {
         return r;
     }
-    if let Err(r) = require_admin_auth(&state, &headers) {
+    if let Err(r) = require_json_post(&headers) {
         return r;
     }
     let req: CustodyTransferReq = match parse_json_body(&body) {
@@ -1135,8 +1090,22 @@ async fn handle_custody_transfer(
         Err(resp) => return resp,
     };
 
+    let has_unit = req.unit_id.as_deref().is_some_and(|s| !s.trim().is_empty());
+    let has_batch = req
+        .batch_id
+        .as_deref()
+        .is_some_and(|s| !s.trim().is_empty())
+        || req.label.as_deref().is_some_and(|s| !s.trim().is_empty());
+    if has_unit && has_batch {
+        return json_err(
+            StatusCode::BAD_REQUEST,
+            "AMBIGUOUS_TARGET",
+            "Specify either unit_id or batch_id/label, not both",
+        );
+    }
+
     let mut zone_name = String::new();
-    let mut zone_names: BTreeMap<String, String> = BTreeMap::new();
+    let mut zone_names = req.zone.names;
     match &req.zone.name {
         serde_json::Value::String(s) => zone_name = s.clone(),
         serde_json::Value::Object(map) => {
@@ -1146,8 +1115,8 @@ async fn handle_custody_transfer(
                 }
             }
             zone_name = zone_names
-                .get("ru")
-                .or_else(|| zone_names.get("en"))
+                .get("en")
+                .or_else(|| zone_names.get("ru"))
                 .cloned()
                 .unwrap_or_default();
         }
@@ -1176,26 +1145,31 @@ async fn handle_custody_transfer(
         let store = state.store.clone();
         let from_owned = req.from.clone();
         let zone_for_db = zone.clone();
-        match tokio::task::spawn_blocking(move || {
+        match run_blocking(move || {
             store.transfer_unit_custody(&uid, from_owned.as_deref(), zone_for_db, ts)
         })
         .await
         {
-            Ok(Ok(Some(_))) => with_sec_headers(
+            Ok(Ok(Some(_))) => {
+                if let Some(ref anc) = state.anchorer {
+                    anc.trigger_flush();
+                }
                 Json(json!({
                     "ok": true,
                     "target": format!("unit:{}", uid.to_hex()),
                     "holder": zone.dealer_id,
                     "zone": zone,
                 }))
-                .into_response(),
-                true,
-            ),
+                .into_response()
+            }
             Ok(Ok(None)) => json_err(
                 StatusCode::NOT_FOUND,
                 "UNIT_NOT_FOUND",
                 "Единица не найдена.",
             ),
+            Ok(Err(CustodyError::BatchNotFound)) => {
+                json_err(StatusCode::NOT_FOUND, "BAD_BATCH", "Партия не найдена.")
+            }
             Ok(Err(CustodyError::HolderMismatch(msg))) => {
                 json_err(StatusCode::CONFLICT, "TRANSFER_REJECTED", &msg)
             }
@@ -1207,11 +1181,7 @@ async fn handle_custody_transfer(
                     "Storage error",
                 )
             }
-            Err(_) => json_err(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "DB_ERROR",
-                "Storage error",
-            ),
+            Err(resp) => resp,
         }
     } else {
         let store = state.store.clone();
@@ -1219,7 +1189,7 @@ async fn handle_custody_transfer(
         let lbl_opt = req.label.clone();
         let from_owned = req.from.clone();
         let zone_for_db = zone.clone();
-        let meta = match tokio::task::spawn_blocking(move || {
+        let meta = match run_blocking(move || {
             store.find_batch_by_id_or_label(bid_opt.as_deref(), lbl_opt.as_deref())
         })
         .await
@@ -1235,31 +1205,38 @@ async fn handle_custody_transfer(
             Ok(Err(BatchLookupError::AmbiguousLabel(msg))) => {
                 return json_err(StatusCode::CONFLICT, "AMBIGUOUS_BATCH_LABEL", &msg);
             }
-            _ => {
+            Ok(Err(BatchLookupError::Internal(e))) => {
+                tracing::error!("find_batch_by_id_or_label error: {e}");
                 return json_err(
                     StatusCode::INTERNAL_SERVER_ERROR,
                     "DB_ERROR",
                     "Storage error",
                 );
             }
+            Err(resp) => return resp,
         };
         let store2 = state.store.clone();
         let bid = meta.batch_id;
-        match tokio::task::spawn_blocking(move || {
+        match run_blocking(move || {
             store2.transfer_batch_custody(&bid, from_owned.as_deref(), zone_for_db, ts)
         })
         .await
         {
-            Ok(Ok(_)) => with_sec_headers(
+            Ok(Ok(_)) => {
+                if let Some(ref anc) = state.anchorer {
+                    anc.trigger_flush();
+                }
                 Json(json!({
                     "ok": true,
                     "target": format!("batch:{}", meta.batch_id.to_hex()),
                     "holder": zone.dealer_id,
                     "zone": zone,
                 }))
-                .into_response(),
-                true,
-            ),
+                .into_response()
+            }
+            Ok(Err(CustodyError::BatchNotFound)) => {
+                json_err(StatusCode::NOT_FOUND, "BAD_BATCH", "Партия не найдена.")
+            }
             Ok(Err(CustodyError::HolderMismatch(msg))) => {
                 json_err(StatusCode::CONFLICT, "TRANSFER_REJECTED", &msg)
             }
@@ -1271,20 +1248,16 @@ async fn handle_custody_transfer(
                     "Storage error",
                 )
             }
-            Err(_) => json_err(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "DB_ERROR",
-                "Storage error",
-            ),
+            Err(resp) => resp,
         }
     }
 }
 
 async fn handle_anchor(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Response {
-    if let Err(r) = check_sec_fetch_site(&headers) {
+    if let Err(r) = require_admin_auth(&state, &headers) {
         return r;
     }
-    if let Err(r) = require_admin_auth(&state, &headers) {
+    if let Err(r) = require_json_post(&headers) {
         return r;
     }
     let Some(ref anc) = state.anchorer else {
@@ -1295,27 +1268,43 @@ async fn handle_anchor(State(state): State<Arc<AppState>>, headers: HeaderMap) -
         );
     };
     match anc.flush_pending().await {
-        Ok(Some(receipt)) => with_sec_headers(
-            Json(json!({
-                "ok": true,
-                "state_root": receipt.state_root,
-                "txid": receipt.txid,
-                "sidechain_id": receipt.sidechain_id,
-                "checkpoint_height": receipt.checkpoint_height,
-            }))
-            .into_response(),
-            true,
+        Ok(Some(receipt)) => Json(json!({
+            "ok": true,
+            "state_root": receipt.state_root,
+            "txid": receipt.txid,
+            "sidechain_id": receipt.sidechain_id,
+            "checkpoint_height": receipt.checkpoint_height,
+        }))
+        .into_response(),
+        Ok(None) => Json(json!({
+            "ok": true,
+            "noop": true,
+            "message": "No pending events or unsealed batches to anchor",
+        }))
+        .into_response(),
+        Err(AnchorerError::NotRegistered) => json_err(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "ANCHOR_NOT_REGISTERED",
+            "Sidechain registration is still pending confirmation",
         ),
-        Ok(None) => with_sec_headers(
-            Json(json!({
-                "ok": true,
-                "noop": true,
-                "message": "No pending events or unsealed batches to anchor",
-            }))
-            .into_response(),
-            true,
+        Err(AnchorerError::Cooldown { last, current }) => json_err(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "ANCHOR_COOLDOWN",
+            &format!(
+                "L1 checkpoint cooldown active (last={last}, current={current}, min interval=5 blocks)"
+            ),
         ),
-        Err(e) => {
+        Err(AnchorerError::InsufficientUtxos { .. }) => json_err(
+            StatusCode::CONFLICT,
+            "INSUFFICIENT_UTXOS",
+            "No spendable mature UTXOs available on node",
+        ),
+        Err(AnchorerError::TerminalStatus { status, .. }) => json_err(
+            StatusCode::CONFLICT,
+            "SIDECHAIN_TERMINAL_STATUS",
+            &format!("Sidechain is in terminal status {status:?}"),
+        ),
+        Err(AnchorerError::Other(e)) => {
             tracing::error!("manual anchor failed: {e}");
             json_err(
                 StatusCode::BAD_GATEWAY,
@@ -1327,22 +1316,22 @@ async fn handle_anchor(State(state): State<Arc<AppState>>, headers: HeaderMap) -
 }
 
 async fn handle_web_index(State(state): State<Arc<AppState>>) -> Response {
-    let mut resp = (
+    (
         [(header::CONTENT_TYPE, "text/html; charset=utf-8")],
         state.rendered_index.clone(),
     )
-        .into_response();
-    resp = with_sec_headers(resp, false);
-    resp
+        .into_response()
 }
 
 async fn handle_web_index_nostore(State(state): State<Arc<AppState>>) -> Response {
-    let resp = (
-        [(header::CONTENT_TYPE, "text/html; charset=utf-8")],
+    (
+        [
+            (header::CONTENT_TYPE, "text/html; charset=utf-8"),
+            (header::CACHE_CONTROL, "no-store, max-age=0"),
+        ],
         state.rendered_index.clone(),
     )
-        .into_response();
-    with_sec_headers(resp, true)
+        .into_response()
 }
 
 async fn handle_brand_asset(
@@ -1352,14 +1341,14 @@ async fn handle_brand_asset(
     let Some(ref brand) = state.brand else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    if file.is_empty() || file.contains("..") || file.contains('\\') {
+    if !is_safe_asset_path(&file) {
         return StatusCode::NOT_FOUND.into_response();
     }
     serve_embedded(&format!("brands/{brand}/{file}"), "public, max-age=3600")
 }
 
 async fn handle_static_asset(Path(file): Path<String>) -> Response {
-    if file.is_empty() || file.contains("..") || file.contains('/') || file.contains('\\') {
+    if !is_safe_asset_path(&file) || file.contains('/') {
         return StatusCode::NOT_FOUND.into_response();
     }
     serve_embedded(&format!("assets/{file}"), "public, max-age=86400")
@@ -1369,29 +1358,15 @@ fn serve_embedded(path: &str, cache_control: &'static str) -> Response {
     let Some(asset) = WebAssets::get(path) else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    let mime = if path.ends_with(".css") {
-        "text/css; charset=utf-8"
-    } else if path.ends_with(".js") {
-        "text/javascript; charset=utf-8"
-    } else if path.ends_with(".svg") {
-        "image/svg+xml"
-    } else if path.ends_with(".png") {
-        "image/png"
-    } else if path.ends_with(".woff2") {
-        "font/woff2"
-    } else {
-        "application/octet-stream"
-    };
-    let mut resp = (
+    let mime = mime_for_asset_path(path);
+    (
         [
             (header::CONTENT_TYPE, mime),
             (header::CACHE_CONTROL, cache_control),
         ],
         asset.data.into_owned(),
     )
-        .into_response();
-    resp = with_sec_headers(resp, false);
-    resp
+        .into_response()
 }
 
 #[cfg(test)]
@@ -1431,6 +1406,7 @@ mod tests {
                     demo_scan: false,
                     admin_token: Some(Zeroizing::new("super-secret-admin-token".into())),
                     allow_insecure_dev_admin: false,
+                    allowed_hosts: None,
                     scan_key: None,
                     scan_limit_unit: 20,
                     scan_limit_ip: 120,
@@ -1522,7 +1498,7 @@ mod tests {
             .header("authorization", "Bearer super-secret-admin-token")
             .body(Body::empty())
             .unwrap();
-        let resp = app.oneshot(fin_req).await.unwrap();
+        let resp = app.clone().oneshot(fin_req).await.unwrap();
         assert_eq!(resp.status(), StatusCode::OK);
         let body = axum::body::to_bytes(resp.into_body(), 1024 * 1024)
             .await
@@ -1532,5 +1508,56 @@ mod tests {
         assert_eq!(st.units_redeemed, 1);
         assert_eq!(st.redemptions.len(), 1);
         assert_eq!(st.redemptions[0].country, "ES");
+
+        // 6. Cross-origin Origin header blocked by CSRF guard on /api/redeem
+        let mut csrf_req = Request::builder()
+            .method("POST")
+            .uri("/api/redeem")
+            .header("host", "localhost:8087")
+            .header("origin", "https://evil.example")
+            .header("content-type", "application/json")
+            .body(Body::from(
+                json!({ "unit_id": cols[0], "claim_code": cols[1] }).to_string(),
+            ))
+            .unwrap();
+        csrf_req
+            .extensions_mut()
+            .insert(ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 12345))));
+        let resp = app.clone().oneshot(csrf_req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+
+        // 7. Redeemed unit still exposes custody & real scan metrics via GET /api/unit/{id}
+        let unit_req = Request::builder()
+            .method("GET")
+            .uri(format!("/api/unit/{}", cols[0]))
+            .body(Body::empty())
+            .unwrap();
+        let resp = app.clone().oneshot(unit_req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let ubody = axum::body::to_bytes(resp.into_body(), 1024 * 1024)
+            .await
+            .unwrap();
+        let uval: serde_json::Value = serde_json::from_slice(&ubody).unwrap();
+        assert_eq!(uval["status"], "redeemed");
+        assert_eq!(uval["custody"]["holder"], "dist-es");
+        assert!(uval["redeemed_at"].as_i64().is_some());
+
+        // 8. Ambiguous custody target (both unit_id and batch_id) rejected with 400
+        let ambig_req = Request::builder()
+            .method("POST")
+            .uri("/api/custody/transfer")
+            .header("content-type", "application/json")
+            .header("authorization", "Bearer super-secret-admin-token")
+            .body(Body::from(
+                json!({
+                    "unit_id": cols[0],
+                    "batch_id": pr.meta.batch_id.to_hex(),
+                    "zone": { "dealer_id": "dist-es", "country": "ES", "name": "Madrid", "lat": 40.4, "lon": -3.7, "radius_km": 250.0 }
+                })
+                .to_string(),
+            ))
+            .unwrap();
+        let resp = app.oneshot(ambig_req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
     }
 }

@@ -137,13 +137,23 @@
   }
 
   /* ── batch page heading keeps the brand, not the GeoCoin product name ── */
+  const setBrandBatchTitle = () => {
+    const h1 = document.querySelector('.hero h1');
+    if (h1) h1.textContent = BATCH_TITLE[cur] || BATCH_TITLE.en;
+  };
   if (typeof batchPage === 'function') {
     const original = batchPage;
     batchPage = function brandedBatchPage(id) {
       const out = original(id);
-      const h1 = document.querySelector('.hero h1');
-      if (h1) h1.textContent = BATCH_TITLE[cur] || BATCH_TITLE.en;
+      setBrandBatchTitle();
       return out;
+    };
+  }
+  if (typeof renderBatch === 'function') {
+    const origRenderBatch = renderBatch;
+    renderBatch = function brandedRenderBatch(d) {
+      setBrandBatchTitle();
+      return origRenderBatch(d);
     };
   }
 

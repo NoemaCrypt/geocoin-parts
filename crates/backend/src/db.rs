@@ -9,20 +9,22 @@ use std::collections::{BTreeMap, HashMap};
 use std::fs::{self, File};
 use std::io::BufReader;
 use std::path::Path;
-use std::sync::Mutex;
+use std::sync::{Mutex, MutexGuard};
 
 use anyhow::{Context, Result, bail};
 use geocoin_parts_core::{
     BatchCustody, BatchMeta, Coords, CustodyEvent, DealerZone, FinanceCustody, FinanceRedemption,
     Hash32, ScanRecord, ScanSource, evaluate, verify_claim_hash,
 };
-use geocoin_parts_merkle::{LEAF_DOMAIN, Tree, leaf, verify_unit_proof};
+use geocoin_parts_merkle::{LEAF_DOMAIN, NODE_DOMAIN, Tree, leaf, verify_unit_proof};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use thiserror::Error;
 
 pub const MAX_BATCH_UNITS_LOAD: usize = 5_000_000;
+/// Upper bound on per-unit scan rows loaded into memory for risk evaluation.
+const MAX_SCANS_EVAL: usize = 5_000;
 
 #[derive(Debug, Error)]
 pub enum RedeemError {
@@ -40,6 +42,8 @@ pub enum RedeemError {
 
 #[derive(Debug, thiserror::Error)]
 pub enum CustodyError {
+    #[error("batch not found")]
+    BatchNotFound,
     #[error("{0}")]
     HolderMismatch(String),
     #[error("storage error: {0}")]
@@ -225,16 +229,49 @@ impl BackendStore {
         .context("initialize backend sqlite schema")?;
 
         // Forward-compatible migration if opening a pre-existing DB without register_txid.
-        let _ = conn.execute(
-            "ALTER TABLE anchor_state ADD COLUMN register_txid TEXT NOT NULL DEFAULT ''",
-            [],
-        );
+        let has_register_txid = {
+            let mut stmt = conn.prepare("PRAGMA table_info(anchor_state)")?;
+            let cols = stmt.query_map([], |r| r.get::<_, String>(1))?;
+            let mut found = false;
+            for c in cols {
+                if c? == "register_txid" {
+                    found = true;
+                    break;
+                }
+            }
+            found
+        };
+        if !has_register_txid {
+            conn.execute(
+                "ALTER TABLE anchor_state ADD COLUMN register_txid TEXT NOT NULL DEFAULT ''",
+                [],
+            )
+            .context("migrate anchor_state.register_txid")?;
+        }
 
         Ok(Self {
             conn: Mutex::new(conn),
             trees: Mutex::new(HashMap::new()),
             batches: Mutex::new(HashMap::new()),
         })
+    }
+
+    fn lock_conn(&self) -> Result<MutexGuard<'_, Connection>> {
+        self.conn
+            .lock()
+            .map_err(|_| anyhow::anyhow!("database lock poisoned"))
+    }
+
+    fn lock_batches(&self) -> Result<MutexGuard<'_, HashMap<Hash32, BatchMeta>>> {
+        self.batches
+            .lock()
+            .map_err(|_| anyhow::anyhow!("batches lock poisoned"))
+    }
+
+    fn lock_trees(&self) -> Result<MutexGuard<'_, HashMap<Hash32, Tree>>> {
+        self.trees
+            .lock()
+            .map_err(|_| anyhow::anyhow!("trees lock poisoned"))
     }
 
     /// Loads, cryptographically verifies, and indexes a batch directory (`batch.json` + `units.csv`).
@@ -254,8 +291,11 @@ impl BackendStore {
         if meta.label.trim().is_empty() {
             bail!("batch {} missing label", meta.batch_id);
         }
-        if !meta.leaf_domain.is_empty() && meta.leaf_domain.as_bytes() != LEAF_DOMAIN {
+        if meta.leaf_domain.as_bytes() != LEAF_DOMAIN {
             bail!("unsupported leaf_domain {:?}", meta.leaf_domain);
+        }
+        if meta.node_domain.as_bytes() != NODE_DOMAIN {
+            bail!("unsupported node_domain {:?}", meta.node_domain);
         }
 
         let units_path = dir.join("units.csv");
@@ -279,6 +319,13 @@ impl BackendStore {
         let mut seen_uids: HashMap<Hash32, ()> = HashMap::with_capacity(cap);
 
         for (idx, row_res) in rdr.records().enumerate() {
+            if idx >= meta.units {
+                bail!(
+                    "batch {} units.csv has more rows than declared units ({})",
+                    meta.label,
+                    meta.units
+                );
+            }
             let rec = row_res.with_context(|| {
                 format!(
                     "CSV parse error in {} row {}",
@@ -321,22 +368,13 @@ impl BackendStore {
         }
 
         // Check in-memory duplicate batch_id.
-        {
-            let batches = self
-                .batches
-                .lock()
-                .map_err(|_| anyhow::anyhow!("lock poisoned"))?;
-            if batches.contains_key(&meta.batch_id) {
-                bail!("duplicate batch_id {}", meta.batch_id);
-            }
+        if self.lock_batches()?.contains_key(&meta.batch_id) {
+            bail!("duplicate batch_id {}", meta.batch_id);
         }
 
         // Persist into SQLite atomically if not already indexed with matching root & count.
         {
-            let mut conn = self
-                .conn
-                .lock()
-                .map_err(|_| anyhow::anyhow!("lock poisoned"))?;
+            let mut conn = self.lock_conn()?;
             let bid_hex = meta.batch_id.to_hex();
             let root_hex = meta.batch_root.to_hex();
 
@@ -350,12 +388,11 @@ impl BackendStore {
 
             let need_index = match existing {
                 Some((ref r, cnt)) if r == &root_hex && cnt as usize == meta.units => false,
-                Some((ref r, _)) => {
+                Some((ref r, cnt)) => {
                     bail!(
-                        "batch_id {} already exists in DB with different batch_root {} (new {})",
+                        "batch_id {} already exists in DB with different metadata (db root={r} units={cnt}, new root={root_hex} units={})",
                         bid_hex,
-                        r,
-                        root_hex
+                        meta.units
                     );
                 }
                 None => true,
@@ -399,14 +436,8 @@ impl BackendStore {
 
         // Only insert into in-memory caches after DB commit succeeded.
         {
-            let mut trees = self
-                .trees
-                .lock()
-                .map_err(|_| anyhow::anyhow!("lock poisoned"))?;
-            let mut batches = self
-                .batches
-                .lock()
-                .map_err(|_| anyhow::anyhow!("lock poisoned"))?;
+            let mut trees = self.lock_trees()?;
+            let mut batches = self.lock_batches()?;
             trees.insert(meta.batch_id, tree);
             batches.insert(meta.batch_id, meta.clone());
         }
@@ -415,11 +446,7 @@ impl BackendStore {
     }
 
     pub fn get_batch(&self, batch_id: &Hash32) -> Result<Option<BatchMeta>> {
-        let batches = self
-            .batches
-            .lock()
-            .map_err(|_| anyhow::anyhow!("lock poisoned"))?;
-        Ok(batches.get(batch_id).cloned())
+        Ok(self.lock_batches()?.get(batch_id).cloned())
     }
 
     /// Resolves a batch strictly by `batch_id` when supplied (never falling back to `label`),
@@ -729,12 +756,16 @@ impl BackendStore {
         Ok(true)
     }
 
-    pub fn get_scans(&self, unit_id: &Hash32) -> Result<Vec<ScanRecord>> {
-        let conn = self
-            .conn
-            .lock()
-            .map_err(|_| anyhow::anyhow!("lock poisoned"))?;
-        load_scans_tx(&conn, &unit_id.to_hex())
+    pub fn get_scans(&self, unit_id: &Hash32) -> Result<(Vec<ScanRecord>, usize)> {
+        let conn = self.lock_conn()?;
+        let uid_hex = unit_id.to_hex();
+        let total: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM scans WHERE unit_id = ?1",
+            params![&uid_hex],
+            |r| r.get(0),
+        )?;
+        let scans = load_scans_tx(&conn, &uid_hex)?;
+        Ok((scans, total.max(0) as usize))
     }
 
     pub fn custody_by_batch(&self, batch_id: &Hash32) -> Result<Option<BatchCustody>> {
@@ -767,10 +798,14 @@ impl BackendStore {
         zone: DealerZone,
         ts: i64,
     ) -> Result<BatchCustody, CustodyError> {
-        let mut conn = self
-            .conn
-            .lock()
-            .map_err(|_| CustodyError::Internal(anyhow::anyhow!("lock poisoned")))?;
+        if !self
+            .lock_batches()
+            .map_err(CustodyError::Internal)?
+            .contains_key(batch_id)
+        {
+            return Err(CustodyError::BatchNotFound);
+        }
+        let mut conn = self.lock_conn().map_err(CustodyError::Internal)?;
         let tx = conn
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(|e| CustodyError::Internal(e.into()))?;
@@ -815,19 +850,8 @@ impl BackendStore {
         )
         .map_err(|e| CustodyError::Internal(e.into()))?;
 
-        let target = format!("batch:{bid_hex}");
-        let payload_json = serde_json::json!({
-            "target": target,
-            "to": zone.dealer_id,
-            "country": zone.country,
-            "ts": ts,
-        })
-        .to_string();
-        tx.execute(
-            "INSERT INTO pending_anchor_events (kind, target, payload_json, ts) VALUES ('custody', ?1, ?2, ?3)",
-            params![target, payload_json, ts],
-        )
-        .map_err(|e| CustodyError::Internal(e.into()))?;
+        enqueue_custody_anchor_tx(&tx, &format!("batch:{bid_hex}"), &zone, ts)
+            .map_err(CustodyError::Internal)?;
 
         tx.commit().map_err(|e| CustodyError::Internal(e.into()))?;
         Ok(cur)
@@ -916,19 +940,8 @@ impl BackendStore {
         )
         .map_err(|e| CustodyError::Internal(e.into()))?;
 
-        let target = format!("unit:{uid_hex}");
-        let payload_json = serde_json::json!({
-            "target": target,
-            "to": zone.dealer_id,
-            "country": zone.country,
-            "ts": ts,
-        })
-        .to_string();
-        tx.execute(
-            "INSERT INTO pending_anchor_events (kind, target, payload_json, ts) VALUES ('custody', ?1, ?2, ?3)",
-            params![target, payload_json, ts],
-        )
-        .map_err(|e| CustodyError::Internal(e.into()))?;
+        enqueue_custody_anchor_tx(&tx, &format!("unit:{uid_hex}"), &zone, ts)
+            .map_err(CustodyError::Internal)?;
 
         tx.commit().map_err(|e| CustodyError::Internal(e.into()))?;
         Ok(Some(cur))
@@ -972,8 +985,8 @@ impl BackendStore {
     }
 
     /// Bounded lookup by `claim_code` alone across active batches only.
-    /// Queries SQLite in bounded 1,000-row chunks and releases the DB mutex before hashing
-    /// so concurrent reads/writes are never stalled.
+    /// Uses O(N) keyset pagination (`leaf_index > last_leaf`) in 1,000-row chunks and releases
+    /// the DB mutex before hashing so concurrent reads/writes are never stalled.
     pub fn find_unit_by_code(
         &self,
         canonical_code: &str,
@@ -981,10 +994,7 @@ impl BackendStore {
     ) -> Result<Option<(Hash32, Hash32)>> {
         const CHUNK_SIZE: usize = 1_000;
         let active_batches: Vec<Hash32> = {
-            let batches = self
-                .batches
-                .lock()
-                .map_err(|_| anyhow::anyhow!("lock poisoned"))?;
+            let batches = self.lock_batches()?;
             let mut ids: Vec<Hash32> = batches.keys().copied().collect();
             ids.sort();
             ids
@@ -996,24 +1006,24 @@ impl BackendStore {
                 break;
             }
             let bid_hex = bid.to_hex();
-            let mut offset: usize = 0;
+            let mut last_leaf: i64 = -1;
             while remaining > 0 {
                 let take = remaining.min(CHUNK_SIZE);
-                let chunk: Vec<(String, String)> = {
-                    let conn = self
-                        .conn
-                        .lock()
-                        .map_err(|_| anyhow::anyhow!("lock poisoned"))?;
+                let chunk: Vec<(i64, String, String)> = {
+                    let conn = self.lock_conn()?;
                     let mut stmt = conn.prepare(
-                        "SELECT unit_id, claim_hash FROM units
-                         WHERE batch_id = ?1
+                        "SELECT leaf_index, unit_id, claim_hash FROM units
+                         WHERE batch_id = ?1 AND leaf_index > ?2
                          ORDER BY leaf_index ASC
-                         LIMIT ?2 OFFSET ?3",
+                         LIMIT ?3",
                     )?;
-                    let rows = stmt
-                        .query_map(params![&bid_hex, take as i64, offset as i64], |r| {
-                            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
-                        })?;
+                    let rows = stmt.query_map(params![&bid_hex, last_leaf, take as i64], |r| {
+                        Ok((
+                            r.get::<_, i64>(0)?,
+                            r.get::<_, String>(1)?,
+                            r.get::<_, String>(2)?,
+                        ))
+                    })?;
                     let mut buf = Vec::with_capacity(take);
                     for row in rows {
                         buf.push(row?);
@@ -1025,10 +1035,12 @@ impl BackendStore {
                 }
                 let got = chunk.len();
                 remaining = remaining.saturating_sub(got);
-                offset = offset.saturating_add(got);
+                if let Some((leaf_idx, _, _)) = chunk.last() {
+                    last_leaf = *leaf_idx;
+                }
 
                 // Hash outside the SQLite lock so concurrent requests never block.
-                for (u_hex, ch_hex) in chunk {
+                for (_, u_hex, ch_hex) in chunk {
                     let Ok(uid) = Hash32::from_hex(&u_hex) else {
                         continue;
                     };
@@ -1096,34 +1108,8 @@ impl BackendStore {
     }
 
     pub fn save_anchor_state(&self, st: &AnchorStateRow) -> Result<()> {
-        let conn = self
-            .conn
-            .lock()
-            .map_err(|_| anyhow::anyhow!("lock poisoned"))?;
-        conn.execute(
-            "INSERT INTO anchor_state (id, genesis_hash, namespace, lock_txid, register_txid, next_height, last_l1_height, registered, last_anchor_root)
-             VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
-             ON CONFLICT(id) DO UPDATE SET
-               genesis_hash = excluded.genesis_hash,
-               namespace = excluded.namespace,
-               lock_txid = excluded.lock_txid,
-               register_txid = excluded.register_txid,
-               next_height = excluded.next_height,
-               last_l1_height = excluded.last_l1_height,
-               registered = excluded.registered,
-               last_anchor_root = excluded.last_anchor_root",
-            params![
-                &st.genesis_hash,
-                &st.namespace,
-                &st.lock_txid,
-                &st.register_txid,
-                st.next_height as i64,
-                st.last_l1_height as i64,
-                if st.registered { 1i64 } else { 0i64 },
-                &st.last_anchor_root
-            ],
-        )?;
-        Ok(())
+        let conn = self.lock_conn()?;
+        upsert_anchor_state_tx(&conn, st, &st.last_anchor_root)
     }
 
     pub fn pending_anchor_events(&self) -> Result<Vec<PendingAnchorEvent>> {
@@ -1254,29 +1240,7 @@ impl BackendStore {
             )?;
         }
 
-        tx.execute(
-            "INSERT INTO anchor_state (id, genesis_hash, namespace, lock_txid, register_txid, next_height, last_l1_height, registered, last_anchor_root)
-             VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
-             ON CONFLICT(id) DO UPDATE SET
-               genesis_hash = excluded.genesis_hash,
-               namespace = excluded.namespace,
-               lock_txid = excluded.lock_txid,
-               register_txid = excluded.register_txid,
-               next_height = excluded.next_height,
-               last_l1_height = excluded.last_l1_height,
-               registered = excluded.registered,
-               last_anchor_root = excluded.last_anchor_root",
-            params![
-                &anchor_state.genesis_hash,
-                &anchor_state.namespace,
-                &anchor_state.lock_txid,
-                &anchor_state.register_txid,
-                anchor_state.next_height as i64,
-                anchor_state.last_l1_height as i64,
-                if anchor_state.registered { 1i64 } else { 0i64 },
-                state_root
-            ],
-        )?;
+        upsert_anchor_state_tx(&tx, anchor_state, state_root)?;
 
         tx.commit()?;
         Ok(())
@@ -1304,12 +1268,65 @@ impl BackendStore {
     }
 }
 
+fn upsert_anchor_state_tx(conn: &Connection, st: &AnchorStateRow, last_root: &str) -> Result<()> {
+    conn.execute(
+        "INSERT INTO anchor_state (id, genesis_hash, namespace, lock_txid, register_txid, next_height, last_l1_height, registered, last_anchor_root)
+         VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+         ON CONFLICT(id) DO UPDATE SET
+           genesis_hash = excluded.genesis_hash,
+           namespace = excluded.namespace,
+           lock_txid = excluded.lock_txid,
+           register_txid = excluded.register_txid,
+           next_height = excluded.next_height,
+           last_l1_height = excluded.last_l1_height,
+           registered = excluded.registered,
+           last_anchor_root = excluded.last_anchor_root",
+        params![
+            &st.genesis_hash,
+            &st.namespace,
+            &st.lock_txid,
+            &st.register_txid,
+            st.next_height as i64,
+            st.last_l1_height as i64,
+            if st.registered { 1i64 } else { 0i64 },
+            last_root
+        ],
+    )?;
+    Ok(())
+}
+
+fn enqueue_custody_anchor_tx(
+    conn: &Connection,
+    target: &str,
+    zone: &DealerZone,
+    ts: i64,
+) -> Result<()> {
+    let payload_json = serde_json::json!({
+        "target": target,
+        "to": zone.dealer_id,
+        "country": zone.country,
+        "ts": ts,
+    })
+    .to_string();
+    conn.execute(
+        "INSERT INTO pending_anchor_events (kind, target, payload_json, ts) VALUES ('custody', ?1, ?2, ?3)",
+        params![target, payload_json, ts],
+    )?;
+    Ok(())
+}
+
 fn load_scans_tx(conn: &Connection, uid_hex: &str) -> Result<Vec<ScanRecord>> {
     let uid = Hash32::from_hex(uid_hex)?;
+    // Cap evaluation window to the latest MAX_SCANS_EVAL scans to guarantee bounded memory & latency.
     let mut stmt = conn.prepare(
-        "SELECT ts, lat, lon, source FROM scans WHERE unit_id = ?1 ORDER BY ts ASC, id ASC",
+        "SELECT ts, lat, lon, source FROM (
+             SELECT ts, lat, lon, source, id FROM scans
+             WHERE unit_id = ?1
+             ORDER BY ts DESC, id DESC
+             LIMIT ?2
+         ) ORDER BY ts ASC, id ASC",
     )?;
-    let rows = stmt.query_map(params![uid_hex], |r| {
+    let rows = stmt.query_map(params![uid_hex, MAX_SCANS_EVAL as i64], |r| {
         let src: String = r.get(3)?;
         let source = if src == "dealer" {
             ScanSource::Dealer

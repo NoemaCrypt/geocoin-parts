@@ -1,6 +1,6 @@
 use std::fs;
 use std::net::SocketAddr;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -8,7 +8,9 @@ use anyhow::{Context, Result, bail};
 use clap::Parser;
 use geocoin_parts_backend::api::{AppState, ServerConfig, build_router, has_brand};
 use geocoin_parts_backend::db::BackendStore;
-use geocoin_parts_backend::node::{Anchorer, AnchorerConfig, NodeClient};
+use geocoin_parts_backend::node::{Anchorer, AnchorerConfig, AnchorerError, NodeClient};
+use geocoin_parts_core::server::{build_loopback_allowed_hosts, shutdown_signal};
+use geocoin_parts_core::{MAX_SECRET_FILE_BYTES, load_secret_from_file_or_env, read_secret_file};
 use ipnet::IpNet;
 use zeroize::Zeroizing;
 
@@ -114,15 +116,13 @@ struct Args {
     allow_insecure_rpc_http: bool,
 }
 
-fn read_secret_file(path: &PathBuf) -> Result<Zeroizing<String>> {
-    let raw = Zeroizing::new(
-        fs::read_to_string(path).with_context(|| format!("read secret file {}", path.display()))?,
-    );
-    let trimmed = raw.trim().to_string();
-    if trimmed.is_empty() {
+fn load_required_secret_file(path: &Path) -> Result<Zeroizing<String>> {
+    let val = read_secret_file(path, MAX_SECRET_FILE_BYTES)
+        .with_context(|| format!("read secret file {}", path.display()))?;
+    if val.is_empty() {
         bail!("secret file {} is empty", path.display());
     }
-    Ok(Zeroizing::new(trimmed))
+    Ok(val)
 }
 
 #[tokio::main]
@@ -179,34 +179,25 @@ async fn main() -> Result<()> {
         }
     }
 
-    let admin_token = if let Some(ref p) = args.admin_token_file {
-        Some(read_secret_file(p)?)
-    } else if let Ok(v) = std::env::var("GEOCOIN_ADMIN_TOKEN") {
-        let v = Zeroizing::new(v);
-        let t = v.trim().to_string();
-        if t.is_empty() {
-            None
-        } else {
-            Some(Zeroizing::new(t))
-        }
-    } else {
-        None
-    };
+    if args.scan_limit_window_secs == 0 {
+        bail!("--scan-limit-window-secs must be >= 1");
+    }
+
+    let admin_token =
+        load_secret_from_file_or_env(args.admin_token_file.as_deref(), "GEOCOIN_ADMIN_TOKEN")
+            .context("load admin token")?;
+
+    if admin_token.is_none() && args.allow_insecure_dev_admin && !args.addr.ip().is_loopback() {
+        bail!(
+            "refusing --allow-insecure-dev-admin on non-loopback address {} without --admin-token-file / GEOCOIN_ADMIN_TOKEN",
+            args.addr
+        );
+    }
 
     let scan_key = {
-        let raw_hex = if let Some(ref p) = args.scan_key_file {
-            Some(read_secret_file(p)?)
-        } else if let Ok(v) = std::env::var("GEOCOIN_SCAN_KEY") {
-            let v = Zeroizing::new(v);
-            let t = v.trim().to_string();
-            if t.is_empty() {
-                None
-            } else {
-                Some(Zeroizing::new(t))
-            }
-        } else {
-            None
-        };
+        let raw_hex =
+            load_secret_from_file_or_env(args.scan_key_file.as_deref(), "GEOCOIN_SCAN_KEY")
+                .context("load scan key")?;
         match raw_hex {
             Some(h) => {
                 let bytes = hex::decode(h.as_str()).context("scan key must be valid hex")?;
@@ -233,8 +224,8 @@ async fn main() -> Result<()> {
     }
 
     let anchorer = if args.anchor {
-        let rpc_pass = read_secret_file(&args.rpc_pass_file)?;
-        let node_key = read_secret_file(&args.node_key_file)?;
+        let rpc_pass = load_required_secret_file(&args.rpc_pass_file)?;
+        let node_key = load_required_secret_file(&args.node_key_file)?;
         let signer_path = match args.signer {
             Some(p) => p,
             None => std::env::current_exe()
@@ -270,11 +261,17 @@ async fn main() -> Result<()> {
                 Err(e) => tracing::warn!("checkpoint v3 blocked by node ({e}); using v1"),
             }
         }
-        // Single non-blocking attempt; background loop continues cleanly.
-        if let Err(e) = anc.ensure_registered_step().await {
-            tracing::info!("sidechain registration pending (will retry in background): {e}");
-        }
         Some(anc)
+    } else {
+        None
+    };
+
+    let listener = tokio::net::TcpListener::bind(args.addr).await?;
+    let bound_addr = listener.local_addr()?;
+
+    // Enforce loopback Host check when admin endpoints run without Bearer token (blocks DNS rebinding).
+    let allowed_hosts = if admin_token.is_none() && args.allow_insecure_dev_admin {
+        Some(build_loopback_allowed_hosts(bound_addr))
     } else {
         None
     };
@@ -287,11 +284,12 @@ async fn main() -> Result<()> {
             demo_scan: args.demo_scan,
             admin_token,
             allow_insecure_dev_admin: args.allow_insecure_dev_admin,
+            allowed_hosts,
             scan_key,
             scan_limit_unit: args.scan_limit_unit,
             scan_limit_ip: args.scan_limit_ip,
             redeem_limit_ip: args.redeem_limit_ip,
-            scan_limit_window: Duration::from_secs(args.scan_limit_window_secs.max(1)),
+            scan_limit_window: Duration::from_secs(args.scan_limit_window_secs),
             trusted_proxies,
         },
     )?);
@@ -302,22 +300,40 @@ async fn main() -> Result<()> {
         let mut bg_rx = shutdown_rx.clone();
         let notify = anc.flush_notifier();
         Some(tokio::spawn(async move {
-            let mut ticker = tokio::time::interval(Duration::from_secs(10));
+            // Run an initial registration/flush step immediately after HTTP bind, then every 10s.
+            let mut ticker = tokio::time::interval_at(
+                tokio::time::Instant::now() + Duration::from_secs(10),
+                Duration::from_secs(10),
+            );
             ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            let mut first = true;
             loop {
                 if *bg_rx.borrow() {
                     break;
                 }
-                tokio::select! {
-                    biased;
-                    _ = bg_rx.changed() => break,
-                    _ = ticker.tick() => {}
-                    _ = notify.notified() => {}
+                if first {
+                    first = false;
+                } else {
+                    tokio::select! {
+                        biased;
+                        _ = bg_rx.changed() => break,
+                        _ = ticker.tick() => {}
+                        _ = notify.notified() => {}
+                    }
                 }
                 if !anc.is_registered().await {
                     match anc.ensure_registered_step().await {
                         Ok(true) => {}
                         Ok(false) => continue,
+                        Err(AnchorerError::TerminalStatus {
+                            genesis_hash,
+                            status,
+                        }) => {
+                            tracing::error!(
+                                "sidechain {genesis_hash} is in terminal status {status:?}; halting background anchor loop"
+                            );
+                            break;
+                        }
                         Err(e) => {
                             tracing::debug!("anchor retry (register): {e}");
                             continue;
@@ -340,10 +356,9 @@ async fn main() -> Result<()> {
     };
 
     let app = build_router(state);
-    let listener = tokio::net::TcpListener::bind(args.addr).await?;
     tracing::info!(
         "GeoCoin Parts verification backend listening on http://{} (anchor={})",
-        args.addr,
+        bound_addr,
         args.anchor
     );
 
@@ -353,6 +368,7 @@ async fn main() -> Result<()> {
     )
     .with_graceful_shutdown(async move {
         shutdown_signal().await;
+        tracing::info!("shutdown signal received, draining connections");
         let _ = shutdown_tx.send(true);
     })
     .await?;
@@ -363,30 +379,4 @@ async fn main() -> Result<()> {
     }
 
     Ok(())
-}
-
-async fn shutdown_signal() {
-    let ctrl_c = async {
-        let _ = tokio::signal::ctrl_c().await;
-    };
-    #[cfg(unix)]
-    let terminate = async {
-        match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
-            Ok(mut sig) => {
-                sig.recv().await;
-            }
-            Err(e) => {
-                tracing::error!("failed to register SIGTERM handler: {e}");
-                std::future::pending::<()>().await;
-            }
-        }
-    };
-    #[cfg(not(unix))]
-    let terminate = std::future::pending::<()>();
-
-    tokio::select! {
-        _ = ctrl_c => {},
-        _ = terminate => {},
-    }
-    tracing::info!("shutdown signal received, draining connections");
 }

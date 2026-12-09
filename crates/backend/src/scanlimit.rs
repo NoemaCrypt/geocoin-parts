@@ -6,12 +6,11 @@ use std::net::{IpAddr, SocketAddr};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use geocoin_parts_core::ScanSource;
+use geocoin_parts_core::{ScanSource, ct_eq_str};
 use hmac::{Hmac, Mac};
 use http::HeaderMap;
 use ipnet::IpNet;
 use sha2::Sha256;
-use subtle::ConstantTimeEq;
 
 type HmacSha256 = Hmac<Sha256>;
 
@@ -84,7 +83,10 @@ impl RateLimiter {
             return Err(self.window.as_secs().max(1));
         }
 
-        let entry = st.hits.entry(key.to_string()).or_default();
+        let entry = match st.hits.get_mut(key) {
+            Some(q) => q,
+            None => st.hits.entry(key.to_string()).or_default(),
+        };
         while let Some(&front) = entry.front() {
             if now.saturating_duration_since(front) >= self.window {
                 entry.pop_front();
@@ -96,10 +98,10 @@ impl RateLimiter {
             let wait = entry
                 .front()
                 .map(|&oldest| {
-                    self.window
-                        .saturating_sub(now.saturating_duration_since(oldest))
-                        .as_secs()
-                        .max(1)
+                    let rem = self
+                        .window
+                        .saturating_sub(now.saturating_duration_since(oldest));
+                    (rem.as_millis().div_ceil(1000) as u64).max(1)
                 })
                 .unwrap_or(1);
             return Err(wait);
@@ -111,49 +113,72 @@ impl RateLimiter {
 
 /// Extracts client IP safely: ONLY honors `X-Forwarded-For` / `X-Real-IP` when
 /// `peer` belongs to an explicitly configured trusted-proxy CIDR list.
-/// Canonicalizes IPv4-mapped IPv6 addresses (`::ffff:a.b.c.d` -> `a.b.c.d`) and walks ALL
-/// `X-Forwarded-For` header lines right-to-left, selecting the rightmost untrusted valid IP
-/// so clients cannot spoof earlier headers or hops.
+/// Canonicalizes IPv4-mapped IPv6 addresses (`::ffff:a.b.c.d` -> `a.b.c.d`), matches
+/// both native and IPv4-mapped IPv6 proxy CIDRs, fails closed on non-UTF-8 or malformed
+/// `X-Forwarded-For` (never falling through to `X-Real-IP` when `X-Forwarded-For` is
+/// present), and never returns a trusted proxy IP from `X-Real-IP`.
 #[must_use]
 pub fn client_ip(peer: SocketAddr, headers: &HeaderMap, trusted_proxies: &[IpNet]) -> String {
     let peer_ip = peer.ip().to_canonical();
     let is_trusted = |ip: IpAddr| {
         let canon = ip.to_canonical();
-        trusted_proxies.iter().any(|net| net.contains(&canon))
+        trusted_proxies.iter().any(|net| {
+            net.contains(&canon)
+                || match canon {
+                    IpAddr::V4(v4) => net.contains(&IpAddr::V6(v4.to_ipv6_mapped())),
+                    IpAddr::V6(_) => false,
+                }
+        })
     };
 
     if is_trusted(peer_ip) {
-        let xff_vals: Vec<&str> = headers
-            .get_all("x-forwarded-for")
-            .iter()
-            .filter_map(|v| v.to_str().ok())
-            .collect();
-        'xff: for xff in xff_vals.into_iter().rev() {
-            for part in xff.rsplit(',') {
-                let token = part.trim();
-                if token.is_empty() {
-                    continue;
-                }
-                match token.parse::<IpAddr>() {
-                    Ok(ip) => {
-                        let canon = ip.to_canonical();
-                        if !is_trusted(canon) {
-                            return canon.to_string();
-                        }
+        let xff_all = headers.get_all("x-forwarded-for");
+        let mut xff_vals: Vec<&str> = Vec::new();
+        for hv in xff_all {
+            let Ok(raw) = hv.to_str() else {
+                // Fail closed on non-UTF-8 X-Forwarded-For instead of skipping or falling back.
+                return peer_ip.to_string();
+            };
+            xff_vals.push(raw);
+        }
+        if !xff_vals.is_empty() {
+            for xff in xff_vals.into_iter().rev() {
+                for part in xff.rsplit(',') {
+                    let token = part.trim();
+                    if token.is_empty() {
+                        continue;
                     }
-                    // Abort XFF walk on malformed hop so attacker-supplied left hops cannot be trusted.
-                    Err(_) => break 'xff,
+                    match token.parse::<IpAddr>() {
+                        Ok(ip) => {
+                            let canon = ip.to_canonical();
+                            if !is_trusted(canon) {
+                                return canon.to_string();
+                            }
+                        }
+                        // Abort on malformed hop and fail closed to peer_ip (never fall back to X-Real-IP).
+                        Err(_) => return peer_ip.to_string(),
+                    }
                 }
             }
+            return peer_ip.to_string();
         }
-        if let Some(xri) = headers
-            .get_all("x-real-ip")
-            .iter()
-            .next_back()
-            .and_then(|v| v.to_str().ok())
-        {
-            if let Ok(ip) = xri.trim().parse::<IpAddr>() {
-                return ip.to_canonical().to_string();
+
+        let mut xri_val: Option<&str> = None;
+        for hv in headers.get_all("x-real-ip") {
+            let Ok(raw) = hv.to_str() else {
+                return peer_ip.to_string();
+            };
+            if xri_val.is_some() {
+                return peer_ip.to_string();
+            }
+            xri_val = Some(raw.trim());
+        }
+        if let Some(xri) = xri_val {
+            if let Ok(ip) = xri.parse::<IpAddr>() {
+                let canon = ip.to_canonical();
+                if !is_trusted(canon) {
+                    return canon.to_string();
+                }
             }
         }
     }
@@ -230,7 +255,7 @@ pub fn verify_scan_token(
 ) -> bool {
     let expected = compute_scan_token(key, unit_id_hex, lat, lon, ts, source, nonce);
     let got = provided_hex.trim().to_ascii_lowercase();
-    got.len() == expected.len() && bool::from(got.as_bytes().ct_eq(expected.as_bytes()))
+    ct_eq_str(&got, &expected)
 }
 
 /// Bounded replay-protection cache rejecting duplicate scanner tokens within TTL.
@@ -313,10 +338,31 @@ mod tests {
         let mapped_peer = SocketAddr::new(IpAddr::V6("::ffff:203.0.113.9".parse().unwrap()), 44321);
         assert_eq!(client_ip(mapped_peer, &hdrs, &trusted), "198.51.100.42");
 
-        // Malformed rightmost hop aborts XFF walk instead of trusting attacker-supplied left hop
+        // Malformed rightmost hop aborts XFF walk and MUST NOT fall back to spoofed X-Real-IP
         let mut bad_hdrs = HeaderMap::new();
         bad_hdrs.insert("x-forwarded-for", "1.2.3.4, unknown".parse().unwrap());
+        bad_hdrs.insert("x-real-ip", "8.8.8.8".parse().unwrap());
         assert_eq!(client_ip(peer, &bad_hdrs, &trusted), "203.0.113.9");
+
+        // Non-UTF-8 XFF fails closed to peer_ip even if X-Real-IP is valid
+        let mut non_utf8 = HeaderMap::new();
+        non_utf8.insert(
+            "x-forwarded-for",
+            http::HeaderValue::from_bytes(&[0xFF, 0xFE]).unwrap(),
+        );
+        non_utf8.insert("x-real-ip", "8.8.8.8".parse().unwrap());
+        assert_eq!(client_ip(peer, &non_utf8, &trusted), "203.0.113.9");
+
+        // X-Real-IP containing a trusted proxy IP is ignored
+        let mut xri_trusted = HeaderMap::new();
+        xri_trusted.insert("x-real-ip", "203.0.113.5".parse().unwrap());
+        assert_eq!(client_ip(peer, &xri_trusted, &trusted), "203.0.113.9");
+
+        // IPv4-mapped IPv6 CIDR matches IPv4 peer
+        let mapped_cidr: Vec<IpNet> = vec!["::ffff:203.0.113.0/120".parse().unwrap()];
+        let mut xri_ok = HeaderMap::new();
+        xri_ok.insert("x-real-ip", "198.51.100.7".parse().unwrap());
+        assert_eq!(client_ip(peer, &xri_ok, &mapped_cidr), "198.51.100.7");
 
         // IPv6 addresses normalize to /64 for rate-limiter keys
         assert_eq!(

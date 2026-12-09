@@ -17,6 +17,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
+use geocoin_parts_core::Hash32;
 use rand::RngCore;
 use rand::rngs::OsRng;
 use serde::de::DeserializeOwned;
@@ -24,8 +25,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::io::AsyncWriteExt;
 use tokio::process::Command;
-use tokio::sync::{Mutex, Notify};
-use url::Url;
+use tokio::sync::{Mutex, Notify, RwLock};
+use url::{Host, Url};
 use zeroize::Zeroizing;
 
 use crate::db::{AnchorStateRow, BackendStore};
@@ -33,8 +34,11 @@ use crate::db::{AnchorStateRow, BackendStore};
 const MAX_RPC_BODY_BYTES: usize = 16 * 1024 * 1024;
 const SIGNER_TIMEOUT: Duration = Duration::from_secs(15);
 const DUST_THRESHOLD_ANGLES: u64 = 1_000;
-const LOCK_FEE_ANGLES: u64 = 60_000;
+const LOCK_BASE_FEE_ANGLES: u64 = 40_000;
+const LOCK_PER_INPUT_FEE_ANGLES: u64 = 20_000;
+const MAX_LOCK_INPUTS: usize = 50;
 const COINBASE_MATURITY: u64 = 100;
+const MAX_METADATA_BYTES: usize = 512;
 
 /// Typed RPC error separating explicit JSON-RPC error codes from transient transport failures.
 #[derive(Debug, thiserror::Error)]
@@ -44,6 +48,24 @@ pub enum RpcCallError {
         method: String,
         code: i64,
         message: String,
+    },
+    #[error(transparent)]
+    Other(#[from] anyhow::Error),
+}
+
+/// Typed anchorer error separating normal deferrals (registration/cooldown) from hard failures.
+#[derive(Debug, thiserror::Error)]
+pub enum AnchorerError {
+    #[error("sidechain not yet registered")]
+    NotRegistered,
+    #[error("anchor deferred: L1 interval >= 5 blocks required (last={last}, current={current})")]
+    Cooldown { last: u64, current: u64 },
+    #[error("no spendable mature UTXOs for {owner} covering {needed} angles")]
+    InsufficientUtxos { owner: String, needed: u64 },
+    #[error("sidechain genesis {genesis_hash} is in terminal status {status:?}")]
+    TerminalStatus {
+        genesis_hash: String,
+        status: String,
     },
     #[error(transparent)]
     Other(#[from] anyhow::Error),
@@ -69,9 +91,18 @@ impl NodeClient {
         allow_insecure_http: bool,
     ) -> Result<Self> {
         let parsed = Url::parse(raw_url).with_context(|| format!("invalid RPC URL {raw_url:?}"))?;
-        let is_loopback = parsed
-            .host_str()
-            .is_some_and(|h| h == "127.0.0.1" || h == "localhost" || h == "::1" || h == "[::1]");
+        if !parsed.username().is_empty() || parsed.password().is_some() {
+            bail!("RPC URL must not embed credentials in userinfo");
+        }
+        if parsed.fragment().is_some() {
+            bail!("RPC URL must not contain a fragment");
+        }
+        let is_loopback = match parsed.host() {
+            Some(Host::Domain(d)) => d.eq_ignore_ascii_case("localhost"),
+            Some(Host::Ipv4(v4)) => v4.is_loopback(),
+            Some(Host::Ipv6(v6)) => v6.is_loopback(),
+            None => false,
+        };
         match parsed.scheme() {
             "https" => {}
             "http" if is_loopback || allow_insecure_http => {}
@@ -80,18 +111,18 @@ impl NodeClient {
             ),
             other => bail!("unsupported RPC URL scheme {other:?}"),
         }
+        Hash32::from_hex(priv_key.as_str())
+            .context("node private key must be 32 bytes (64 hex chars)")?;
 
         let http = reqwest::Client::builder()
+            .connect_timeout(Duration::from_secs(5))
             .timeout(Duration::from_secs(60))
             .redirect(reqwest::redirect::Policy::none())
             .build()
             .context("build RPC HTTP client")?;
 
-        let mut normalized = raw_url.trim_end_matches('/').to_string();
-        normalized.push('/');
-
         Ok(Self {
-            url: normalized,
+            url: parsed.to_string(),
             user,
             pass,
             http,
@@ -317,7 +348,9 @@ pub struct Anchorer {
     client: NodeClient,
     store: Arc<BackendStore>,
     cfg: AnchorerConfig,
-    mu: Mutex<AnchorStateRow>,
+    /// Single-flight mutex serializing L1 RPC mutations without blocking state reads.
+    op_mu: Mutex<()>,
+    state: RwLock<AnchorStateRow>,
     flush_notify: Arc<Notify>,
 }
 
@@ -339,7 +372,8 @@ impl Anchorer {
             client,
             store,
             cfg,
-            mu: Mutex::new(state),
+            op_mu: Mutex::new(()),
+            state: RwLock::new(state),
             flush_notify: Arc::new(Notify::new()),
         })
     }
@@ -354,7 +388,7 @@ impl Anchorer {
     }
 
     pub async fn is_registered(&self) -> bool {
-        self.mu.lock().await.registered
+        self.state.read().await.registered
     }
 
     pub async fn v3_ready(&self) -> Result<()> {
@@ -371,20 +405,24 @@ impl Anchorer {
         tokio::task::spawn_blocking(move || store.save_anchor_state(&st_clone))
             .await
             .context("save_anchor_state task panicked")??;
+        *self.state.write().await = st.clone();
         Ok(())
     }
 
     /// Single non-blocking idempotent step toward sidechain `active` status.
-    /// Persists `genesis_hash`, `namespace`, and `lock_txid` atomically after each phase
-    /// so restarts NEVER lock a duplicate 8 GC deposit.
-    pub async fn ensure_registered_step(&self) -> Result<bool> {
-        let mut st = self.mu.lock().await;
+    /// Persists `genesis_hash`, `namespace`, `lock_txid`, and `register_txid` atomically after
+    /// each phase so restarts NEVER lock a duplicate 8 GC deposit.
+    pub async fn ensure_registered_step(&self) -> std::result::Result<bool, AnchorerError> {
+        let _guard = self.op_mu.lock().await;
+        let mut st = self.state.read().await.clone();
 
         if !st.genesis_hash.is_empty() {
             #[derive(Deserialize)]
             struct GenesisInfo {
                 #[serde(default)]
                 status: String,
+                #[serde(default)]
+                checkpoint_height: Option<u64>,
             }
             // Before REGISTER_ACCOUNTING_SIDECHAIN is mined, GeoCoin L1 returns RPC_INVALID_PARAMETER (-8)
             // ("sidechain_id не найден"). Treat -8/-5 as "not registered yet" so LOCK_DEPOSIT and
@@ -395,14 +433,37 @@ impl Anchorer {
                 .await
             {
                 Ok(g) => {
-                    if g.status == "active" {
-                        if !st.registered {
-                            st.registered = true;
+                    let status_lc = g.status.trim().to_ascii_lowercase();
+                    if status_lc == "active" {
+                        let mut changed = !st.registered;
+                        st.registered = true;
+                        if let Some(cp_h) = g.checkpoint_height {
+                            let reconciled = cp_h.saturating_add(1);
+                            if reconciled > st.next_height {
+                                st.next_height = reconciled;
+                                changed = true;
+                            }
+                        }
+                        if changed {
                             self.save_state_blocking(&st).await?;
                         }
                         return Ok(true);
                     }
-                    // If previously marked registered (e.g., reorged out), reset and check register_txid.
+                    if !status_lc.is_empty()
+                        && !matches!(
+                            status_lc.as_str(),
+                            "pending" | "locking" | "unregistered" | "draft" | "init"
+                        )
+                    {
+                        if st.registered {
+                            st.registered = false;
+                            self.save_state_blocking(&st).await?;
+                        }
+                        return Err(AnchorerError::TerminalStatus {
+                            genesis_hash: st.genesis_hash.clone(),
+                            status: g.status,
+                        });
+                    }
                     if st.registered {
                         st.registered = false;
                         self.save_state_blocking(&st).await?;
@@ -415,7 +476,9 @@ impl Anchorer {
                     }
                 }
                 Err(e) => {
-                    return Err(anyhow::Error::from(e).context("getsidechaingenesis"));
+                    return Err(AnchorerError::Other(
+                        anyhow::Error::from(e).context("getsidechaingenesis"),
+                    ));
                 }
             }
         } else {
@@ -452,6 +515,29 @@ impl Anchorer {
 
         let owner = self.client.owner_address().await?;
 
+        // Verify persisted lock_txid still exists on node (clear ONLY on explicit RPC -5).
+        if !st.lock_txid.is_empty() {
+            match self
+                .client
+                .call_rpc::<Value>("getrawtransaction", json!([st.lock_txid]))
+                .await
+            {
+                Ok(_) => {}
+                Err(RpcCallError::Protocol { code: -5, .. }) => {
+                    tracing::warn!(
+                        "sidechain lock tx {} not found on node (-5); clearing lock_txid",
+                        st.lock_txid
+                    );
+                    st.lock_txid.clear();
+                    st.register_txid.clear();
+                    self.save_state_blocking(&st).await?;
+                }
+                Err(e) => {
+                    return Err(AnchorerError::Other(e.into()));
+                }
+            }
+        }
+
         if st.lock_txid.is_empty() {
             let cur_h: u64 = self.client.call("getblockcount", json!({})).await?;
             let lock_tx = self
@@ -487,7 +573,7 @@ impl Anchorer {
                     self.save_state_blocking(&st).await?;
                 }
                 Err(e) => {
-                    return Err(e.into());
+                    return Err(AnchorerError::Other(e.into()));
                 }
             }
         }
@@ -502,7 +588,7 @@ impl Anchorer {
             }
             Err(err) => {
                 tracing::debug!("sidechain register pending deposit confirmation: {err}");
-                Err(err)
+                Err(AnchorerError::Other(err))
             }
         }
     }
@@ -513,78 +599,51 @@ impl Anchorer {
         owner: &str,
         cur_height: u64,
         unlock_height: u64,
-    ) -> Result<String> {
+    ) -> std::result::Result<String, AnchorerError> {
+        let candidates: Vec<RpcUtxo> = match self
+            .client
+            .call_rpc("getaddressutxos", json!([owner]))
+            .await
+        {
+            Ok(v) => v,
+            Err(RpcCallError::Protocol { code: -32601, .. }) => {
+                let all: Vec<RpcUtxo> = self
+                    .client
+                    .call("listunspent", json!({}))
+                    .await
+                    .context("listunspent fallback")?;
+                all.into_iter().filter(|u| u.address == owner).collect()
+            }
+            Err(e) => return Err(AnchorerError::Other(e.into())),
+        };
+
+        let (selected, total_in, fee) =
+            select_lock_utxos(candidates, cur_height, self.cfg.deposit_angles).ok_or_else(
+                || AnchorerError::InsufficientUtxos {
+                    owner: owner.to_string(),
+                    needed: self
+                        .cfg
+                        .deposit_angles
+                        .saturating_add(LOCK_BASE_FEE_ANGLES + LOCK_PER_INPUT_FEE_ANGLES),
+                },
+            )?;
+
         let need_angles = self
             .cfg
             .deposit_angles
-            .checked_add(LOCK_FEE_ANGLES)
+            .checked_add(fee)
             .ok_or_else(|| anyhow::anyhow!("deposit overflow"))?;
-
-        #[derive(Deserialize)]
-        struct RpcUtxo {
-            txid: String,
-            vout: u32,
-            #[serde(default)]
-            address: String,
-            #[serde(default)]
-            value: Option<u64>,
-            amount: f64,
-            #[serde(default)]
-            coinbase: bool,
-            #[serde(default)]
-            height: u64,
-        }
-        let utxo_angles = |u: &RpcUtxo| -> Option<u64> {
-            if let Some(v) = u.value {
-                return (v > 0).then_some(v);
-            }
-            (u.amount.is_finite() && u.amount > 0.0).then(|| (u.amount * 1e8).round() as u64)
-        };
-
-        let mut candidates: Vec<RpcUtxo> =
-            match self.client.call("getaddressutxos", json!([owner])).await {
-                Ok(v) => v,
-                Err(_) => {
-                    let all: Vec<RpcUtxo> = self
-                        .client
-                        .call("listunspent", json!({}))
-                        .await
-                        .context("listunspent fallback")?;
-                    all.into_iter().filter(|u| u.address == owner).collect()
-                }
-            };
-
-        // Do NOT filter on `u.spendable`: watch-only node wallets return spendable=false
-        // even when external `falcon-signer` holds the signing key. Reject immature coinbases
-        // (including height == 0 unconfirmed coinbase outputs).
-        candidates.retain(|u| {
-            let Some(angles) = utxo_angles(u) else {
-                return false;
-            };
-            if angles < need_angles {
-                return false;
-            }
-            if u.coinbase
-                && (u.height == 0 || cur_height < u.height.saturating_add(COINBASE_MATURITY))
-            {
-                return false;
-            }
-            true
-        });
-        candidates.sort_by_key(|u| u.coinbase);
-        let utxo = candidates.first().ok_or_else(|| {
-            anyhow::anyhow!("no spendable mature UTXO for {owner} covering {need_angles} angles")
-        })?;
-
-        let input_angles =
-            utxo_angles(utxo).ok_or_else(|| anyhow::anyhow!("selected UTXO has invalid amount"))?;
-        let change = input_angles.saturating_sub(need_angles);
+        let change = total_in.saturating_sub(need_angles);
         // Omit dust change (<1000 angles) so it adds cleanly to fee instead of draining fee.
         let outputs = if change >= DUST_THRESHOLD_ANGLES {
             vec![json!({ "address": owner, "value": change })]
         } else {
             Vec::new()
         };
+        let inputs_json: Vec<Value> = selected
+            .iter()
+            .map(|u| json!({ "txid": u.txid, "vout": u.vout }))
+            .collect();
 
         #[derive(Deserialize)]
         struct LockPayload {
@@ -594,7 +653,7 @@ impl Anchorer {
             "genesis_hash": genesis_hash,
             "owner_address": owner,
             "amount": self.cfg.deposit_angles,
-            "inputs": [{ "txid": utxo.txid, "vout": utxo.vout }],
+            "inputs": inputs_json,
             "outputs": outputs,
             "unlock_height": unlock_height,
             "validate": true,
@@ -606,10 +665,12 @@ impl Anchorer {
             .context("createsidechainlockpayload")?;
         let signed = self.client.sign_tx(&lock.tx_hex).await?;
         self.preflight_accept(&signed, "lock").await?;
-        self.client
+        let txid: String = self
+            .client
             .call("sendrawtransaction", json!([signed]))
             .await
-            .context("sendrawtransaction lock")
+            .context("sendrawtransaction lock")?;
+        Ok(txid)
     }
 
     async fn register(&self, genesis_hash: &str, namespace: &str, owner: &str) -> Result<String> {
@@ -644,6 +705,7 @@ impl Anchorer {
             .client
             .call("finalizeaccountingsidechain", json!([created.tx_hex, sig]))
             .await?;
+        self.preflight_accept(&fin.tx_hex, "register").await?;
         self.client
             .call("sendrawtransaction", json!([fin.tx_hex]))
             .await
@@ -679,10 +741,11 @@ impl Anchorer {
 
     /// Snapshots pending SQLite anchor events, computes canonical `state_root`,
     /// broadcasts a signed L1 checkpoint, and removes ONLY the snapshotted events (`id <= max_id`).
-    pub async fn flush_pending(&self) -> Result<Option<AnchorReceipt>> {
-        let mut st = self.mu.lock().await;
+    pub async fn flush_pending(&self) -> std::result::Result<Option<AnchorReceipt>, AnchorerError> {
+        let _guard = self.op_mu.lock().await;
+        let st = self.state.read().await.clone();
         if !st.registered {
-            bail!("sidechain not yet registered");
+            return Err(AnchorerError::NotRegistered);
         }
 
         let store_snap = self.store.clone();
@@ -705,10 +768,10 @@ impl Anchorer {
 
         let cur: u64 = self.client.call("getblockcount", json!({})).await?;
         if st.last_l1_height > 0 && cur < st.last_l1_height.saturating_add(5) {
-            bail!(
-                "anchor deferred: L1 interval >= 5 blocks required (last={}, current={cur})",
-                st.last_l1_height
-            );
+            return Err(AnchorerError::Cooldown {
+                last: st.last_l1_height,
+                current: cur,
+            });
         }
 
         #[derive(Deserialize)]
@@ -771,10 +834,10 @@ impl Anchorer {
             .await
             .context("createbatchsidechaincheckpointpayload")?;
         if created.payloads.len() != 1 {
-            bail!(
+            return Err(AnchorerError::Other(anyhow::anyhow!(
                 "checkpoint payload count mismatch: expected 1, got {}",
                 created.payloads.len()
-            );
+            )));
         }
 
         let sig = self
@@ -825,32 +888,118 @@ impl Anchorer {
         })
         .await
         .context("commit_checkpoint task panicked")??;
-        *st = next_st;
+        *self.state.write().await = next_st.clone();
 
         Ok(Some(AnchorReceipt {
             state_root,
             txid,
-            sidechain_id: st.genesis_hash.clone(),
+            sidechain_id: next_st.genesis_hash,
             checkpoint_height: cp_height,
         }))
     }
 }
 
-fn registry_metadata(namespace: &str) -> String {
-    let (name, verify) = if namespace.is_empty() || namespace == "parts-units" {
-        (
-            "GeoCoin Parts",
-            "https://check.geocoin.network/batch/{value}",
-        )
+#[derive(Clone, Debug, Deserialize)]
+struct RpcUtxo {
+    txid: String,
+    vout: u32,
+    #[serde(default)]
+    address: String,
+    #[serde(default)]
+    value: Option<u64>,
+    #[serde(default)]
+    amount: f64,
+    #[serde(default)]
+    coinbase: bool,
+    #[serde(default)]
+    height: u64,
+    #[serde(default)]
+    confirmations: Option<u64>,
+}
+
+fn utxo_angles(u: &RpcUtxo) -> Option<u64> {
+    if let Some(v) = u.value {
+        return (v > 0).then_some(v);
+    }
+    (u.amount.is_finite() && u.amount > 0.0).then(|| (u.amount * 1e8).round() as u64)
+}
+
+fn is_utxo_mature(u: &RpcUtxo, cur_height: u64) -> bool {
+    if let Some(confs) = u.confirmations {
+        if u.coinbase {
+            confs >= COINBASE_MATURITY
+        } else {
+            confs >= 1
+        }
     } else {
-        (namespace, "")
+        if u.height == 0 {
+            return false;
+        }
+        if u.coinbase {
+            cur_height >= u.height.saturating_add(COINBASE_MATURITY)
+        } else {
+            true
+        }
+    }
+}
+
+/// Selects one or more mature UTXOs covering `deposit_angles + scaled_fee`
+/// (preferring non-coinbase outputs and largest amounts first to minimize input count).
+fn select_lock_utxos(
+    candidates: Vec<RpcUtxo>,
+    cur_height: u64,
+    deposit_angles: u64,
+) -> Option<(Vec<RpcUtxo>, u64, u64)> {
+    let mut eligible: Vec<(RpcUtxo, u64)> = candidates
+        .into_iter()
+        .filter(|u| is_utxo_mature(u, cur_height))
+        .filter_map(|u| utxo_angles(&u).map(|a| (u, a)))
+        .collect();
+    // Non-coinbase first, then descending value so we pick the fewest inputs.
+    eligible.sort_by(|(ua, va), (ub, vb)| ua.coinbase.cmp(&ub.coinbase).then_with(|| vb.cmp(va)));
+
+    let mut chosen = Vec::new();
+    let mut sum: u64 = 0;
+    for (u, amt) in eligible {
+        if chosen.len() >= MAX_LOCK_INPUTS {
+            break;
+        }
+        sum = sum.saturating_add(amt);
+        chosen.push(u);
+        let fee = LOCK_BASE_FEE_ANGLES
+            .saturating_add(LOCK_PER_INPUT_FEE_ANGLES.saturating_mul(chosen.len() as u64));
+        if sum >= deposit_angles.saturating_add(fee) {
+            return Some((chosen, sum, fee));
+        }
+    }
+    None
+}
+
+fn registry_metadata(namespace: &str) -> String {
+    let ns_trimmed = namespace.trim();
+    let base = if ns_trimmed.is_empty() || ns_trimmed == "parts-units" {
+        json!({
+            "namespace": ns_trimmed,
+            "name": "GeoCoin Parts",
+            "verify_url": "https://check.geocoin.network/batch/{value}",
+        })
+    } else {
+        let mut ns = ns_trimmed.to_string();
+        if ns.len() > 256 {
+            let mut end = 256;
+            while end > 0 && !ns.is_char_boundary(end) {
+                end -= 1;
+            }
+            ns.truncate(end);
+        }
+        json!({ "namespace": ns })
     };
-    json!({
-        "namespace": namespace,
-        "name": name,
-        "verify_url": verify,
-    })
-    .to_string()
+    let s = base.to_string();
+    if s.len() <= MAX_METADATA_BYTES {
+        s
+    } else {
+        json!({ "namespace": "parts-units" }).to_string()
+    }
 }
 
 #[cfg(test)]
@@ -910,5 +1059,54 @@ mod tests {
             false,
         );
         assert!(local.is_ok());
+
+        // Invalid priv_key hex must fail upfront
+        assert!(
+            NodeClient::new(
+                "http://127.0.0.1:23033/",
+                "admin".into(),
+                Zeroizing::new("pw".into()),
+                PathBuf::from("falcon-signer"),
+                Zeroizing::new("not-hex".into()),
+                false,
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn select_lock_utxos_accumulates_multiple_and_checks_maturity() {
+        let mk =
+            |txid: &str, value: u64, coinbase: bool, height: u64, confs: Option<u64>| RpcUtxo {
+                txid: txid.into(),
+                vout: 0,
+                address: "GEO1".into(),
+                value: Some(value),
+                amount: 0.0,
+                coinbase,
+                height,
+                confirmations: confs,
+            };
+
+        // 0-conf non-coinbase & immature coinbase rejected; two 4.5 GC UTXOs accumulate for 8 GC deposit + 80k fee
+        let utxos = vec![
+            mk("immature-cb", 900_000_000, true, 50, None),
+            mk("unconf", 900_000_000, false, 0, Some(0)),
+            mk("a", 450_000_000, false, 10, None),
+            mk("b", 450_000_000, false, 11, None),
+        ];
+        let (sel, total, fee) = select_lock_utxos(utxos, 120, 800_000_000).expect("multi-utxo");
+        assert_eq!(sel.len(), 2);
+        assert_eq!(total, 900_000_000);
+        assert_eq!(fee, LOCK_BASE_FEE_ANGLES + 2 * LOCK_PER_INPUT_FEE_ANGLES);
+
+        // listunspent shape (confirmations=105, height=0) mature coinbase accepted
+        let cb_ok = vec![mk("mature-cb", 900_000_000, true, 0, Some(105))];
+        let (sel2, _, _) = select_lock_utxos(cb_ok, 0, 800_000_000).expect("mature listunspent cb");
+        assert_eq!(sel2.len(), 1);
+
+        // Metadata stays <= 512 bytes even on huge namespace
+        let meta = registry_metadata(&"x".repeat(1000));
+        assert!(meta.len() <= MAX_METADATA_BYTES);
     }
 }
