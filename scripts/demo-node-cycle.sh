@@ -45,11 +45,11 @@ cargo build --release -p geocoin-parts-provisioning -p geocoin-parts-backend -p 
 PROVISION_BIN="$ROOT/target/release/provision"
 BACKEND_BIN="$ROOT/target/release/backend"
 
-# 1. Тестовый батч (если нет)
+# 1. Тестовый батч (если нет batch.json или secrets.tsv)
 BATCH_DIR="$OUT/batch-0001"
-if [[ ! -f "$BATCH_DIR/batch.json" ]]; then
+if [[ ! -f "$BATCH_DIR/batch.json" || ! -f "$BATCH_DIR/secrets.tsv" ]]; then
   echo "== Генерация тестового батча ($N единиц) =="
-  "$PROVISION_BIN" --units "$N" --out "$BATCH_DIR" --label "PORSCHE-977-PILOT"
+  "$PROVISION_BIN" --units "$N" --out "$BATCH_DIR" --label "PORSCHE-977-PILOT" --force
 fi
 
 # 2. Временный admin-токен (передаётся через 0600 curl-конфиг, не в argv)
@@ -97,6 +97,10 @@ echo
 echo "== Тестовые единицы =="
 echo "  unit_id:  $UNIT"
 echo "  unit_id2: $UNIT2 (сценарий custody)"
+
+PREV_STATUS="$("$OPS_BIN" db-anchor-status --db "$DB_PATH" --field status 2>/dev/null || echo "0:0:0")"
+IFS=':' read -r _ PREV_HEIGHT _ <<< "$PREV_STATUS"
+PREV_HEIGHT="${PREV_HEIGHT:-0}"
 
 echo
 echo "== Шаг 0: custody: Завод (Вайссах) → Официальный дилер Минск (геозона 300 км, BY) =="
@@ -149,25 +153,30 @@ echo
 echo "== Шаг 5: ожидание чекпоинта custody + погашения в L1 =="
 ANCHORED=0
 PENDING=""
-for _ in $(seq 1 60); do
+for _ in $(seq 1 90); do
   kill -0 "$BACK_PID" 2>/dev/null || { echo "backend завершился во время ожидания чекпоинта (см. $OUT/backend.log)" >&2; exit 1; }
-  PENDING="$("$OPS_BIN" db-anchor-status --db "$DB_PATH" --field status)"
-  if [[ "$PENDING" == 1:*:0 && "$PENDING" != 1:1:0 ]]; then
+  PENDING="$("$OPS_BIN" db-anchor-status --db "$DB_PATH" --field status 2>/dev/null || echo "0:0:1")"
+  IFS=':' read -r CUR_REG CUR_HEIGHT CUR_PEND <<< "$PENDING"
+  if [[ "$CUR_REG" == "1" && "$CUR_PEND" == "0" && "$CUR_HEIGHT" =~ ^[0-9]+$ ]] \
+    && (( CUR_HEIGHT > PREV_HEIGHT && CUR_HEIGHT >= 2 )); then
     ANCHORED=1
     break
   fi
   sleep 1
 done
-[[ "$ANCHORED" -eq 1 ]] || { echo "таймаут ожидания L1-чекпоинта (anchor_state=$PENDING; см. $OUT/backend.log)" >&2; exit 1; }
+[[ "$ANCHORED" -eq 1 ]] || { echo "таймаут ожидания L1-чекпоинта (anchor_state=$PENDING, prev_height=$PREV_HEIGHT; см. $OUT/backend.log)" >&2; exit 1; }
 grep -E "L1 checkpoint" "$OUT/backend.log" | tail -3 || true
 
 SCID="$("$OPS_BIN" db-anchor-status --db "$DB_PATH" --field genesis)"
 
 RPC_PASS="$(tr -d '\r\n' < "$ROOT/data/rpc-admin-pass")"
-curl -sfS --config <(printf 'user = "admin:%s"\n' "$RPC_PASS") \
+RPC_PASS_ESC="${RPC_PASS//\\/\\\\}"
+RPC_PASS_ESC="${RPC_PASS_ESC//\"/\\\"}"
+SC_REQ="$("$OPS_BIN" rpc-req getsidechaingenesis --param "$SCID")"
+curl -sfS --config <(printf 'user = "admin:%s"\n' "$RPC_PASS_ESC") \
   -H 'Content-Type: application/json' \
   --data-binary @- \
-  http://127.0.0.1:23033/ <<<"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"getsidechaingenesis\",\"params\":[\"$SCID\"]}" \
+  http://127.0.0.1:23033/ <<<"$SC_REQ" \
   > "$TMPDIR_RUN/sc.json"
 SC_KIND="$("$OPS_BIN" json-get result.sidechain_kind --file "$TMPDIR_RUN/sc.json")"
 SC_STATUS="$("$OPS_BIN" json-get result.status --file "$TMPDIR_RUN/sc.json")"

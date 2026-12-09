@@ -23,9 +23,11 @@ cargo build --release -p geocoin-parts-ops -p geocoin-falcon-signer
 
 RPC() {
   local payload="$1"
-  local pass
+  local pass pass_esc
   pass="$(tr -d '\r\n' < "$RPC_PASS_FILE")"
-  curl -sfS --config <(printf 'user = "admin:%s"\n' "$pass") \
+  pass_esc="${pass//\\/\\\\}"
+  pass_esc="${pass_esc//\"/\\\"}"
+  curl -sfS --config <(printf 'user = "admin:%s"\n' "$pass_esc") \
     -H 'Content-Type: application/json' --data-binary @- http://127.0.0.1:23033/ <<<"$payload"
 }
 
@@ -34,8 +36,8 @@ is_node_running() {
     local pid
     pid="$(cat "$PID_FILE" 2>/dev/null || true)"
     if [[ "$pid" =~ ^[0-9]+$ && -r "/proc/$pid/cmdline" ]] \
-      && tr '\0' ' ' < "/proc/$pid/cmdline" | grep -Fq "geocoin-node" \
-      && tr '\0' ' ' < "/proc/$pid/cmdline" | grep -Fq "$DATA_DIR"; then
+      && tr '\0' '\n' < "/proc/$pid/cmdline" | grep -Fq -- "geocoin-node" \
+      && tr '\0' '\n' < "/proc/$pid/cmdline" | grep -Fxq -- "$DATA_DIR"; then
       return 0
     fi
   fi

@@ -41,5 +41,5 @@ demo-print:
 	bash scripts/demo-print.sh demo-out/cycle/batch-0001 12 cantabria
 
 clean:
-	rm -rf demo-out fin-demo
+	rm -rf demo-out
 	cargo clean

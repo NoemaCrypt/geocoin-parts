@@ -5,6 +5,9 @@ on:
     branches: [main]
   pull_request:
 
+permissions:
+  contents: read
+
 env:
   CARGO_TERM_COLOR: always
 
@@ -27,7 +30,7 @@ jobs:
       - name: Check repository hygiene (no Python scripts, valid bash syntax)
         run: |
           test -z "$(find . -name '*.py' -not -path './.git/*' -not -path './target/*')"
-          ! grep -rn 'python' scripts/
+          ! grep -rnE '(^|[^[:alnum:]_])python3?([^[:alnum:]_]|$)' scripts/
           bash -n scripts/*.sh
 
       - name: Check formatting
@@ -42,10 +45,13 @@ jobs:
       - name: Build release binaries
         run: cargo build --release --workspace
 
-      - name: Run live E2E accounting & print cycle
+      - name: Run live E2E accounting, print & QR smoke cycle
         run: |
           bash scripts/demo-cycle.sh 50
           bash scripts/demo-print.sh demo-out/cycle/batch-0001 12 cantabria
+          printf 'https://check.geocoin.network/r#u=test&c=secret\n' | ./target/release/qr-studio --stdin --out demo-out/qr-smoke.svg
+          test "$(stat -c '%a' demo-out/qr-smoke.svg)" = "600"
+          grep -q '<svg ' demo-out/qr-smoke.svg
           ./target/release/batch-studio stage --batch-dir demo-out/cycle/batch-0001
           ./target/release/batch-studio shred --batch-dir demo-out/cycle/batch-0001 --labels-dir demo-out/labels-batch-0001
           rm -rf demo-out

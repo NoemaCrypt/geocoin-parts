@@ -36,15 +36,20 @@ case "$MODE" in
     ;;
 esac
 
-# Safety guard: disallow overriding isolation flags via extra arguments.
+# Safety guard: disallow overriding isolation / network flags via extra arguments.
 for arg in "$@"; do
   case "$arg" in
-    --network|--network=*|-network|-network=*|--data-dir|--data-dir=*|-data-dir|-data-dir=*|--datadir|--datadir=*|-datadir|-datadir=*|--activation-manifest|--activation-manifest=*|--config|--config=*|-c|-c=*)
+    --network|--network=*|-network|-network=*|--mainnet|-mainnet|--chain|--chain=*|-chain|-chain=*|--data-dir|--data-dir=*|-data-dir|-data-dir=*|--datadir|--datadir=*|-datadir|-datadir=*|--activation-manifest|--activation-manifest=*|-activation-manifest|-activation-manifest=*|--config|--config=*|--conf|--conf=*|-conf|-conf=*|-c*|--addnode|--addnode=*|-addnode|-addnode=*|--connect|--connect=*|-connect|-connect=*)
       echo "ОШИБКА: запрещено переопределять $arg в run-local-node.sh (защита mainnet)" >&2
       exit 1
       ;;
   esac
 done
+
+if [[ ! -f "$MANIFEST" ]]; then
+  echo "ОШИБКА: файл манифеста активации не найден: $MANIFEST" >&2
+  exit 1
+fi
 
 DATA_DIR="$REPO_ROOT/data/${MODE}net"
 mkdir -p -m 700 "$DATA_DIR"

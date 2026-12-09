@@ -11,13 +11,13 @@ BRAND="${3:-geocoin}"
 
 [[ "$N" =~ ^[0-9]+$ ]] || { echo "N должно быть неотрицательным целым" >&2; exit 1; }
 [[ -d "$BATCH_IN" ]] || { echo "каталог батча не найден: $BATCH_IN" >&2; exit 1; }
-BATCH="$(cd "$BATCH_IN" && pwd)"
+BATCH="$(cd -- "$BATCH_IN" && pwd -P)"
 [[ -f "$BATCH/batch.json" && -f "$BATCH/secrets.tsv" ]] || {
   echo "в $BATCH должны существовать batch.json и secrets.tsv" >&2
   exit 1
 }
 
-NAME="$(basename "$BATCH")"
+NAME="$(basename -- "$BATCH")"
 OUT="$ROOT/demo-out/labels-$NAME"
 
 cd "$ROOT"

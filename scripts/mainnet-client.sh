@@ -37,9 +37,11 @@ ensure_ops() {
 RPC() {
   local payload="$1"
   [[ -r "$RPC_PASS_FILE" ]] || { echo "RPC-пароль не найден ($RPC_PASS_FILE) — сначала выполните start" >&2; return 1; }
-  local pass
+  local pass pass_esc
   pass="$(tr -d '\r\n' < "$RPC_PASS_FILE")"
-  curl -sfS --config <(printf 'user = "%s:%s"\n' "$RPC_USER" "$pass") \
+  pass_esc="${pass//\\/\\\\}"
+  pass_esc="${pass_esc//\"/\\\"}"
+  curl -sfS --config <(printf 'user = "%s:%s"\n' "$RPC_USER" "$pass_esc") \
     -H 'Content-Type: application/json' --data-binary @- "http://127.0.0.1:$RPC_PORT/" <<<"$payload"
 }
 
@@ -48,8 +50,8 @@ is_running() {
     local pid
     pid="$(cat "$PID_FILE" 2>/dev/null || true)"
     if [[ "$pid" =~ ^[0-9]+$ && -r "/proc/$pid/cmdline" ]] \
-      && tr '\0' ' ' < "/proc/$pid/cmdline" | grep -Fq "geocoin-node" \
-      && tr '\0' ' ' < "/proc/$pid/cmdline" | grep -Fq "$DATA"; then
+      && tr '\0' '\n' < "/proc/$pid/cmdline" | grep -Fq -- "geocoin-node" \
+      && tr '\0' '\n' < "/proc/$pid/cmdline" | grep -Fxq -- "$DATA"; then
       return 0
     fi
   fi
@@ -71,10 +73,19 @@ ensure_address() {
   fi
   ensure_ops
   local a
-  a="$(RPC '{"jsonrpc":"2.0","id":1,"method":"getnewaddress","params":{}}' \
-    | "$OPS_BIN" json-get result --default "" 2>/dev/null || true)"
+  # Reuse an existing wallet address if present before minting a new one.
+  a="$(RPC '{"jsonrpc":"2.0","id":1,"method":"listaddressbalances","params":{}}' \
+    | "$OPS_BIN" json-get result --first-key --default "" 2>/dev/null || true)"
+  if [[ -z "$a" ]]; then
+    a="$(RPC '{"jsonrpc":"2.0","id":1,"method":"getnewaddress","params":{}}' \
+      | "$OPS_BIN" json-get result --default "" 2>/dev/null || true)"
+  fi
   if [[ -n "$a" ]]; then
-    printf '%s\n' "$a" > "$DATA/mainnet-addr"
+    local tmp_addr
+    tmp_addr="$(mktemp "$DATA/.mainnet-addr.XXXXXX")"
+    printf '%s\n' "$a" > "$tmp_addr"
+    chmod 600 "$tmp_addr"
+    mv "$tmp_addr" "$DATA/mainnet-addr"
   fi
   printf '%s' "$a"
 }
