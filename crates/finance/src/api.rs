@@ -14,19 +14,28 @@ use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
+use geocoin_parts_core::server::{
+    SecurityHeaders, check_bearer_auth, check_csrf_headers, check_loopback_host,
+    require_json_content_type,
+};
 use geocoin_parts_core::{
-    CountryCode, Currency, DEFAULT_CURRENCY, Money, parse_major_decimal, validate_report_filename,
+    CountryCode, Currency, DEFAULT_CURRENCY, Money, is_safe_asset_path, mime_for_asset_path,
+    parse_major_decimal, validate_report_filename,
 };
 use rust_embed::RustEmbed;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use subtle::ConstantTimeEq;
 use zeroize::Zeroizing;
 
 use crate::engine::{
     CreateBonusInput, CreateEscrowInput, CreateInstallmentInput, FinanceEngine, FinanceError,
 };
-use crate::model::{ContractKind, ContractStatus, TrancheStatus, Zone};
+use crate::model::{Contract, ContractKind, ContractStatus, TrancheStatus, Zone};
+
+const FINANCE_SECURITY_HEADERS: SecurityHeaders = SecurityHeaders::new(
+    "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; form-action 'self'; frame-ancestors 'none'; base-uri 'self'",
+    "geolocation=(), camera=(), microphone=()",
+);
 
 #[derive(RustEmbed)]
 #[folder = "web/"]
@@ -38,6 +47,9 @@ pub struct FinanceServerState {
     pub source_label: String,
     pub admin_token: Option<Zeroizing<String>>,
     pub allow_insecure_dev: bool,
+    /// When unauthenticated dev/demo mode is active on loopback, validates `Host` against
+    /// these allowed loopback authorities to block DNS-rebinding attacks.
+    pub allowed_hosts: Option<Vec<String>>,
 }
 
 pub fn build_router(state: Arc<FinanceServerState>) -> Router {
@@ -70,42 +82,39 @@ pub fn build_router(state: Arc<FinanceServerState>) -> Router {
         .route("/api/finance/demo/redeem", post(handle_demo_redeem))
         .route("/", get(handle_web_index))
         .route("/assets/{*file}", get(handle_static_asset))
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            host_guard_middleware,
+        ))
         .layer(middleware::from_fn(sec_headers_middleware))
         .layer(DefaultBodyLimit::max(64 * 1024))
         .with_state(state)
+}
+
+async fn host_guard_middleware(
+    State(state): State<Arc<FinanceServerState>>,
+    req: Request,
+    next: Next,
+) -> Response {
+    if let Some(ref allowed) = state.allowed_hosts {
+        if !check_loopback_host(req.headers(), allowed) {
+            return fail(StatusCode::FORBIDDEN, "BAD_HOST", "Invalid Host header");
+        }
+    }
+    next.run(req).await
 }
 
 async fn sec_headers_middleware(req: Request, next: Next) -> Response {
     let no_store =
         req.uri().path().starts_with("/api/") || req.uri().path().starts_with("/reports/");
     let mut resp = next.run(req).await;
-    resp = with_sec_headers(resp);
+    FINANCE_SECURITY_HEADERS.apply(resp.headers_mut());
     if no_store {
         resp.headers_mut().insert(
             header::CACHE_CONTROL,
             HeaderValue::from_static("no-store, max-age=0"),
         );
     }
-    resp
-}
-
-fn with_sec_headers(mut resp: Response) -> Response {
-    let h = resp.headers_mut();
-    h.insert(
-        header::X_CONTENT_TYPE_OPTIONS,
-        HeaderValue::from_static("nosniff"),
-    );
-    h.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
-    h.insert(
-        header::REFERRER_POLICY,
-        HeaderValue::from_static("no-referrer"),
-    );
-    h.insert(
-        header::CONTENT_SECURITY_POLICY,
-        HeaderValue::from_static(
-            "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; form-action 'self'; frame-ancestors 'none'; base-uri 'self'",
-        ),
-    );
     resp
 }
 
@@ -120,13 +129,11 @@ fn parse_json_body<T: serde::de::DeserializeOwned>(body: &Bytes) -> Result<T, Re
 }
 
 fn fail(code: StatusCode, err: &str, msg: &str) -> Response {
-    with_sec_headers(
-        (
-            code,
-            Json(json!({ "ok": false, "error": err, "message": msg })),
-        )
-            .into_response(),
+    (
+        code,
+        Json(json!({ "ok": false, "error": err, "message": msg })),
     )
+        .into_response()
 }
 
 fn map_err(e: FinanceError) -> Response {
@@ -134,6 +141,9 @@ fn map_err(e: FinanceError) -> Response {
         FinanceError::NotFound(m) => fail(StatusCode::NOT_FOUND, "NOT_FOUND", &m),
         FinanceError::NotPayable(m) => fail(StatusCode::CONFLICT, "NOT_PAYABLE", &m),
         FinanceError::Validation(m) => fail(StatusCode::BAD_REQUEST, "VALIDATION", &m),
+        FinanceError::SourceUnavailable(m) => {
+            fail(StatusCode::BAD_GATEWAY, "SOURCE_UNAVAILABLE", &m)
+        }
         FinanceError::Internal(err) => {
             tracing::error!("finance internal error: {err}");
             fail(
@@ -145,81 +155,49 @@ fn map_err(e: FinanceError) -> Response {
     }
 }
 
+async fn run_blocking<T, F>(f: F) -> Result<T, Response>
+where
+    T: Send + 'static,
+    F: FnOnce() -> Result<T, FinanceError> + Send + 'static,
+{
+    match tokio::task::spawn_blocking(f).await {
+        Ok(Ok(val)) => Ok(val),
+        Ok(Err(e)) => Err(map_err(e)),
+        Err(_) => Err(fail(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "INTERNAL",
+            "Internal error",
+        )),
+    }
+}
+
 fn check_post_and_auth(state: &FinanceServerState, headers: &HeaderMap) -> Result<(), Response> {
     // Enforce authentication FIRST so unauthenticated callers receive 401/403 before MIME/CSRF checks.
     check_auth(state, headers)?;
-    let ct_ok = headers
-        .get(header::CONTENT_TYPE)
-        .and_then(|v| v.to_str().ok())
-        .and_then(|ct| ct.split(';').next())
-        .map(str::trim)
-        .is_some_and(|essence| essence.eq_ignore_ascii_case("application/json"));
-    if !ct_ok {
+    if !require_json_content_type(headers) {
         return Err(fail(
             StatusCode::UNSUPPORTED_MEDIA_TYPE,
             "BAD_CONTENT_TYPE",
             "Content-Type: application/json required",
         ));
     }
-    for raw in headers.get_all("sec-fetch-site") {
-        let Ok(sfs) = raw.to_str() else {
-            return Err(fail(
-                StatusCode::FORBIDDEN,
-                "CSRF_BLOCKED",
-                "Invalid Sec-Fetch-Site header",
-            ));
-        };
-        if sfs != "same-origin" && sfs != "none" {
-            return Err(fail(
-                StatusCode::FORBIDDEN,
-                "CSRF_BLOCKED",
-                "Cross-site POST request blocked",
-            ));
-        }
-    }
-    let host = headers
-        .get(header::HOST)
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or("");
-    let expected_http = format!("http://{host}");
-    let expected_https = format!("https://{host}");
-    for raw in headers.get_all(header::ORIGIN) {
-        let Ok(origin) = raw.to_str() else {
-            return Err(fail(
-                StatusCode::FORBIDDEN,
-                "CSRF_BLOCKED",
-                "Invalid Origin header",
-            ));
-        };
-        if host.is_empty()
-            || (!origin.eq_ignore_ascii_case(&expected_http)
-                && !origin.eq_ignore_ascii_case(&expected_https))
-        {
-            return Err(fail(
-                StatusCode::FORBIDDEN,
-                "CSRF_BLOCKED",
-                "Cross-origin POST request blocked",
-            ));
-        }
+    if let Err(msg) = check_csrf_headers(headers) {
+        return Err(fail(StatusCode::FORBIDDEN, "CSRF_BLOCKED", msg));
     }
     Ok(())
 }
 
 fn check_auth(state: &FinanceServerState, headers: &HeaderMap) -> Result<(), Response> {
     if let Some(ref expected) = state.admin_token {
-        let auth = headers
-            .get(header::AUTHORIZATION)
-            .and_then(|v| v.to_str().ok())
-            .unwrap_or("");
-        let tok = auth.strip_prefix("Bearer ").unwrap_or("").trim();
-        let ok =
-            tok.len() == expected.len() && bool::from(tok.as_bytes().ct_eq(expected.as_bytes()));
-        if !ok {
-            return Err(fail(
+        if !check_bearer_auth(headers, expected.as_str()) {
+            let mut resp = fail(
                 StatusCode::UNAUTHORIZED,
                 "AUTH_REQUIRED",
                 "Valid Bearer token required",
-            ));
+            );
+            resp.headers_mut()
+                .insert(header::WWW_AUTHENTICATE, HeaderValue::from_static("Bearer"));
+            return Err(resp);
         }
         return Ok(());
     }
@@ -233,8 +211,8 @@ fn check_auth(state: &FinanceServerState, headers: &HeaderMap) -> Result<(), Res
     ))
 }
 
-/// Parses exact money from either `minor` integer or `major` string/JSON number
-/// without ever routing through binary `f64` multiplication.
+/// Parses exact money from either `minor` integer or `major` decimal string / integer
+/// without ever routing through binary `f64` floats.
 fn parse_money_fields(
     minor: Option<i64>,
     major: Option<&serde_json::Value>,
@@ -253,12 +231,12 @@ fn parse_money_fields(
     if let Some(v) = major {
         let as_str = match v {
             serde_json::Value::String(s) => s.clone(),
-            serde_json::Value::Number(n) => n.to_string(),
+            serde_json::Value::Number(n) if n.is_i64() || n.is_u64() => n.to_string(),
             _ => {
                 return Err(fail(
                     StatusCode::BAD_REQUEST,
                     "VALIDATION",
-                    "amount must be integer minor units or decimal string",
+                    "amount must be integer minor units or decimal string (JSON floats are rejected)",
                 ));
             }
         };
@@ -273,9 +251,7 @@ fn parse_money_fields(
 }
 
 async fn handle_healthz() -> Response {
-    with_sec_headers(
-        Json(json!({ "ok": true, "service": "geocoin-parts-finance" })).into_response(),
-    )
+    Json(json!({ "ok": true, "service": "geocoin-parts-finance" })).into_response()
 }
 
 #[derive(Deserialize)]
@@ -315,7 +291,7 @@ async fn handle_create_escrow(
         Err(e) => return fail(StatusCode::BAD_REQUEST, "VALIDATION", &e.to_string()),
     };
     let eng = state.eng.clone();
-    let created = match tokio::task::spawn_blocking(move || {
+    let created = match run_blocking(move || {
         eng.create_escrow(CreateEscrowInput {
             batch_id: req.batch_id,
             currency,
@@ -328,15 +304,8 @@ async fn handle_create_escrow(
     })
     .await
     {
-        Ok(Ok(c)) => c,
-        Ok(Err(e)) => return map_err(e),
-        Err(_) => {
-            return fail(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "INTERNAL",
-                "Internal error",
-            );
-        }
+        Ok(c) => c,
+        Err(r) => return r,
     };
     // Note: reconcile on a Draft escrow only populates batch units/custody metadata;
     // it NEVER accepts or auto-releases until lock_escrow() is called.
@@ -354,16 +323,8 @@ async fn handle_escrow_lock(
     }
     let eng = state.eng.clone();
     let id_c = id.clone();
-    match tokio::task::spawn_blocking(move || eng.lock_escrow(&id_c)).await {
-        Ok(Ok(_)) => {}
-        Ok(Err(e)) => return map_err(e),
-        Err(_) => {
-            return fail(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "INTERNAL",
-                "Internal error",
-            );
-        }
+    if let Err(r) = run_blocking(move || eng.lock_escrow(&id_c)).await {
+        return r;
     }
     let _ = state.eng.reconcile_one(&id).await;
     contract_response(&state, &id).await
@@ -378,16 +339,9 @@ async fn handle_escrow_release(
         return r;
     }
     let eng = state.eng.clone();
-    match tokio::task::spawn_blocking(move || eng.release_escrow(&id)).await {
-        Ok(Ok(entry)) => {
-            with_sec_headers(Json(json!({ "ok": true, "entry": entry })).into_response())
-        }
-        Ok(Err(e)) => map_err(e),
-        Err(_) => fail(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "INTERNAL",
-            "Internal error",
-        ),
+    match run_blocking(move || eng.release_escrow(&id)).await {
+        Ok(entry) => Json(json!({ "ok": true, "entry": entry })).into_response(),
+        Err(r) => r,
     }
 }
 
@@ -421,16 +375,8 @@ async fn handle_escrow_cancel(
     };
     let eng = state.eng.clone();
     let id_c = id.clone();
-    match tokio::task::spawn_blocking(move || eng.cancel_escrow(&id_c, &reason)).await {
-        Ok(Ok(_)) => {}
-        Ok(Err(e)) => return map_err(e),
-        Err(_) => {
-            return fail(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "INTERNAL",
-                "Internal error",
-            );
-        }
+    if let Err(r) = run_blocking(move || eng.cancel_escrow(&id_c, &reason)).await {
+        return r;
     }
     contract_response(&state, &id).await
 }
@@ -484,7 +430,7 @@ async fn handle_create_installment(
         .map(|t| (t.redeem_pct, t.pay_pct))
         .collect();
     let eng = state.eng.clone();
-    let created = match tokio::task::spawn_blocking(move || {
+    let created = match run_blocking(move || {
         eng.create_installment(CreateInstallmentInput {
             batch_id: req.batch_id,
             currency,
@@ -498,15 +444,8 @@ async fn handle_create_installment(
     })
     .await
     {
-        Ok(Ok(c)) => c,
-        Ok(Err(e)) => return map_err(e),
-        Err(_) => {
-            return fail(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "INTERNAL",
-                "Internal error",
-            );
-        }
+        Ok(c) => c,
+        Err(r) => return r,
     };
     let _ = state.eng.reconcile_one(&created.id).await;
     contract_response(&state, &created.id).await
@@ -531,16 +470,9 @@ async fn handle_tranche_pay(
         Err(r) => return r,
     };
     let eng = state.eng.clone();
-    match tokio::task::spawn_blocking(move || eng.pay_tranche(&id, req.tranche)).await {
-        Ok(Ok(entry)) => {
-            with_sec_headers(Json(json!({ "ok": true, "entry": entry })).into_response())
-        }
-        Ok(Err(e)) => map_err(e),
-        Err(_) => fail(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "INTERNAL",
-            "Internal error",
-        ),
+    match run_blocking(move || eng.pay_tranche(&id, req.tranche)).await {
+        Ok(entry) => Json(json!({ "ok": true, "entry": entry })).into_response(),
+        Err(r) => r,
     }
 }
 
@@ -594,7 +526,7 @@ async fn handle_create_bonus(
         req.manufacturer
     };
     let eng = state.eng.clone();
-    let created = match tokio::task::spawn_blocking(move || {
+    let created = match run_blocking(move || {
         eng.create_bonus(CreateBonusInput {
             batch_id: req.batch_id,
             currency,
@@ -607,15 +539,8 @@ async fn handle_create_bonus(
     })
     .await
     {
-        Ok(Ok(c)) => c,
-        Ok(Err(e)) => return map_err(e),
-        Err(_) => {
-            return fail(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "INTERNAL",
-                "Internal error",
-            );
-        }
+        Ok(c) => c,
+        Err(r) => return r,
     };
     let _ = state.eng.reconcile_one(&created.id).await;
     contract_response(&state, &created.id).await
@@ -630,16 +555,9 @@ async fn handle_bonus_payout(
         return r;
     }
     let eng = state.eng.clone();
-    match tokio::task::spawn_blocking(move || eng.payout_bonus(&id)).await {
-        Ok(Ok(entry)) => {
-            with_sec_headers(Json(json!({ "ok": true, "entry": entry })).into_response())
-        }
-        Ok(Err(e)) => map_err(e),
-        Err(_) => fail(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "INTERNAL",
-            "Internal error",
-        ),
+    match run_blocking(move || eng.payout_bonus(&id)).await {
+        Ok(entry) => Json(json!({ "ok": true, "entry": entry })).into_response(),
+        Err(r) => r,
     }
 }
 
@@ -651,20 +569,15 @@ async fn handle_bonus_close(
     if let Err(r) = check_post_and_auth(&state, &headers) {
         return r;
     }
-    // Reconcile fresh redemptions first so closing never forfeits recently completed sales.
-    let _ = state.eng.reconcile_one(&id).await;
+    // Fail closed if upstream batch source is unreachable: closing must never silently forfeit
+    // recently completed sales when reconciliation fails.
+    if let Err(e) = state.eng.reconcile_one_strict(&id).await {
+        return map_err(e);
+    }
     let eng = state.eng.clone();
     let id_c = id.clone();
-    match tokio::task::spawn_blocking(move || eng.close_bonus(&id_c)).await {
-        Ok(Ok(_)) => {}
-        Ok(Err(e)) => return map_err(e),
-        Err(_) => {
-            return fail(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "INTERNAL",
-                "Internal error",
-            );
-        }
+    if let Err(r) = run_blocking(move || eng.close_bonus(&id_c)).await {
+        return r;
     }
     contract_response(&state, &id).await
 }
@@ -677,21 +590,15 @@ async fn handle_checkpoint(
         return r;
     }
     let eng = state.eng.clone();
-    match tokio::task::spawn_blocking(move || eng.checkpoint_fix("demo")).await {
-        Ok(Ok(cp)) => with_sec_headers(
-            Json(json!({
-                "ok": true,
-                "checkpoint": cp,
-                "note": "local ledger checkpoint; production anchors via financial sidechain SCP2",
-            }))
-            .into_response(),
-        ),
-        Ok(Err(e)) => map_err(e),
-        Err(_) => fail(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "INTERNAL",
-            "Internal error",
-        ),
+    let kind = if state.demo { "demo" } else { "local" };
+    match run_blocking(move || eng.checkpoint_fix(kind)).await {
+        Ok(cp) => Json(json!({
+            "ok": true,
+            "checkpoint": cp,
+            "note": "local ledger checkpoint; production anchors via financial sidechain SCP2",
+        }))
+        .into_response(),
+        Err(r) => r,
     }
 }
 
@@ -727,7 +634,7 @@ async fn handle_demo_transfer(
         return fail(StatusCode::BAD_REQUEST, "DEMO_FAILED", &e.to_string());
     }
     let _ = state.eng.reconcile_all().await;
-    with_sec_headers(Json(json!({ "ok": true })).into_response())
+    Json(json!({ "ok": true })).into_response()
 }
 
 #[derive(Deserialize)]
@@ -762,7 +669,7 @@ async fn handle_demo_redeem(
         Err(e) => return fail(StatusCode::BAD_REQUEST, "DEMO_FAILED", &e.to_string()),
     };
     let _ = state.eng.reconcile_all().await;
-    with_sec_headers(Json(json!({ "ok": true, "redeemed": n })).into_response())
+    Json(json!({ "ok": true, "redeemed": n })).into_response()
 }
 
 async fn handle_contract(
@@ -779,27 +686,18 @@ async fn handle_contract(
 async fn contract_response(state: &FinanceServerState, id: &str) -> Response {
     let eng = state.eng.clone();
     let id_owned = id.to_string();
-    let snap = match tokio::task::spawn_blocking(move || eng.contract_snapshot(&id_owned)).await {
-        Ok(Ok(Some(s))) => s,
-        Ok(Ok(None)) => return fail(StatusCode::NOT_FOUND, "NOT_FOUND", "Contract not found"),
-        Ok(Err(e)) => return map_err(e),
-        Err(_) => {
-            return fail(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "INTERNAL",
-                "Internal error",
-            );
-        }
+    let snap = match run_blocking(move || eng.contract_snapshot(&id_owned)).await {
+        Ok(Some(s)) => s,
+        Ok(None) => return fail(StatusCode::NOT_FOUND, "NOT_FOUND", "Contract not found"),
+        Err(r) => return r,
     };
-    with_sec_headers(
-        Json(json!({
-            "ok": true,
-            "contract": snap.contract,
-            "entries": snap.entries,
-            "ledger_root": snap.ledger_root,
-        }))
-        .into_response(),
-    )
+    Json(json!({
+        "ok": true,
+        "contract": snap.contract,
+        "entries": snap.entries,
+        "ledger_root": snap.ledger_root,
+    }))
+    .into_response()
 }
 
 #[derive(Clone, Serialize, Default)]
@@ -811,32 +709,7 @@ struct Kpi {
     contracts: usize,
 }
 
-async fn handle_state(
-    State(state): State<Arc<FinanceServerState>>,
-    headers: HeaderMap,
-) -> Response {
-    if let Err(r) = check_auth(&state, &headers) {
-        return r;
-    }
-    let eng = state.eng.clone();
-    let (snap, reports) = match tokio::task::spawn_blocking(move || {
-        let s = eng.state_snapshot(30)?;
-        let reps = eng.reports_list();
-        Ok::<_, FinanceError>((s, reps))
-    })
-    .await
-    {
-        Ok(Ok(pair)) => pair,
-        Ok(Err(e)) => return map_err(e),
-        Err(_) => {
-            return fail(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "INTERNAL",
-                "Internal error",
-            );
-        }
-    };
-
+fn compute_kpis(contracts: &[Contract]) -> (String, Kpi, BTreeMap<String, Kpi>) {
     #[derive(Default)]
     struct KpiAcc {
         contracts: usize,
@@ -847,7 +720,7 @@ async fn handle_state(
     }
     let mut kpi_acc: BTreeMap<String, KpiAcc> = BTreeMap::new();
     let mut total_blocked_units: usize = 0;
-    for c in &snap.contracts {
+    for c in contracts {
         let entry = kpi_acc.entry(c.currency.as_str().to_string()).or_default();
         entry.contracts = entry.contracts.saturating_add(1);
         match c.kind {
@@ -910,34 +783,49 @@ async fn handle_state(
     } else if kpi_by_currency.contains_key(DEFAULT_CURRENCY) {
         DEFAULT_CURRENCY.to_string()
     } else {
-        snap.contracts
+        contracts
             .first()
             .map(|c| c.currency.as_str().to_string())
             .unwrap_or_else(|| DEFAULT_CURRENCY.to_string())
     };
 
     let mut primary_kpi = kpi_by_currency.get(&currency).cloned().unwrap_or_default();
-    primary_kpi.contracts = snap.contracts.len();
+    primary_kpi.contracts = contracts.len();
     primary_kpi.blocked_units = total_blocked_units;
+    (currency, primary_kpi, kpi_by_currency)
+}
 
-    with_sec_headers(
-        Json(json!({
-            "ok": true,
-            "demo": state.demo,
-            "source": state.source_label,
-            "currency": currency,
-            "ledger_root": snap.ledger_root,
-            "checkpoints": snap.checkpoints,
-            "kpi": primary_kpi,
-            "kpi_by_currency": kpi_by_currency,
-            "contracts": snap.contracts,
-            "balances": snap.balances,
-            "ledger_tail": snap.ledger_tail,
-            "reports": reports,
-            "ts": chrono::Utc::now().timestamp(),
-        }))
-        .into_response(),
-    )
+async fn handle_state(
+    State(state): State<Arc<FinanceServerState>>,
+    headers: HeaderMap,
+) -> Response {
+    if let Err(r) = check_auth(&state, &headers) {
+        return r;
+    }
+    let eng = state.eng.clone();
+    let (snap, reports) = match run_blocking(move || eng.state_snapshot_with_reports(30)).await {
+        Ok(pair) => pair,
+        Err(r) => return r,
+    };
+
+    let (currency, primary_kpi, kpi_by_currency) = compute_kpis(&snap.contracts);
+
+    Json(json!({
+        "ok": true,
+        "demo": state.demo,
+        "source": state.source_label,
+        "currency": currency,
+        "ledger_root": snap.ledger_root,
+        "checkpoints": snap.checkpoints,
+        "kpi": primary_kpi,
+        "kpi_by_currency": kpi_by_currency,
+        "contracts": snap.contracts,
+        "balances": snap.balances,
+        "ledger_tail": snap.ledger_tail,
+        "reports": reports,
+        "ts": chrono::Utc::now().timestamp(),
+    }))
+    .into_response()
 }
 
 async fn handle_reports(
@@ -955,7 +843,7 @@ async fn handle_reports(
             "Internal error",
         );
     };
-    with_sec_headers(Json(json!({ "ok": true, "reports": reports })).into_response())
+    Json(json!({ "ok": true, "reports": reports })).into_response()
 }
 
 async fn handle_report_file(
@@ -1040,76 +928,82 @@ async fn handle_report_file(
     if let Ok(hv) = HeaderValue::from_str(&disp) {
         resp.headers_mut().insert(header::CONTENT_DISPOSITION, hv);
     }
-    with_sec_headers(resp)
+    resp
 }
 
 async fn handle_web_index() -> Response {
     let Some(asset) = FinanceWebAssets::get("index.html") else {
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
     };
-    with_sec_headers(
-        (
-            [(header::CONTENT_TYPE, "text/html; charset=utf-8")],
-            asset.data.into_owned(),
-        )
-            .into_response(),
+    (
+        [(header::CONTENT_TYPE, "text/html; charset=utf-8")],
+        asset.data.into_owned(),
     )
+        .into_response()
 }
 
 async fn handle_static_asset(Path(file): Path<String>) -> Response {
-    if file.is_empty() || file.contains("..") || file.contains('/') || file.contains('\\') {
+    if !is_safe_asset_path(&file) {
         return StatusCode::NOT_FOUND.into_response();
     }
     let Some(asset) = FinanceWebAssets::get(&format!("assets/{file}")) else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    let ct = if file.ends_with(".png") {
-        "image/png"
-    } else if file.ends_with(".woff2") {
-        "font/woff2"
-    } else {
-        "application/octet-stream"
-    };
-    with_sec_headers(
-        (
-            [
-                (header::CONTENT_TYPE, ct),
-                (header::CACHE_CONTROL, "public, max-age=86400"),
-            ],
-            asset.data.into_owned(),
-        )
-            .into_response(),
+    let ct = mime_for_asset_path(&file);
+    (
+        [
+            (header::CONTENT_TYPE, ct),
+            (header::CACHE_CONTROL, "public, max-age=86400"),
+        ],
+        asset.data.into_owned(),
     )
+        .into_response()
 }
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
+    use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+
     use axum::body::{Body, to_bytes};
+    use geocoin_parts_core::server::build_loopback_allowed_hosts;
     use http::Request as HttpRequest;
     use tower::ServiceExt;
 
-    use crate::source::{BatchSource, DemoSource};
+    use crate::source::{BackendSource, BatchSource, DemoSource};
 
-    fn build_test_app(
+    fn build_test_app_with_source(
+        source: Arc<BatchSource>,
         admin_token: Option<&str>,
         allow_insecure_dev: bool,
         demo: bool,
-    ) -> (Router, Arc<BatchSource>, tempfile::TempDir) {
+        allowed_hosts: Option<Vec<String>>,
+    ) -> (Router, tempfile::TempDir) {
         let tmp = tempfile::tempdir().unwrap();
         let db = tmp.path().join("finance.sqlite");
         let rep = tmp.path().join("reports");
-        let src = Arc::new(BatchSource::Demo(DemoSource::new()));
-        let eng = Arc::new(FinanceEngine::open(Some(&db), rep, src.clone()).unwrap());
+        let eng = Arc::new(FinanceEngine::open(Some(&db), rep, source).unwrap());
         let state = Arc::new(FinanceServerState {
             eng,
             demo,
             source_label: "demo".into(),
             admin_token: admin_token.map(|t| Zeroizing::new(t.to_string())),
             allow_insecure_dev,
+            allowed_hosts,
         });
-        (build_router(state), src, tmp)
+        (build_router(state), tmp)
+    }
+
+    fn build_test_app(
+        admin_token: Option<&str>,
+        allow_insecure_dev: bool,
+        demo: bool,
+    ) -> (Router, Arc<BatchSource>, tempfile::TempDir) {
+        let src = Arc::new(BatchSource::Demo(DemoSource::new()));
+        let (router, tmp) =
+            build_test_app_with_source(src.clone(), admin_token, allow_insecure_dev, demo, None);
+        (router, src, tmp)
     }
 
     #[tokio::test]
@@ -1341,5 +1235,156 @@ mod tests {
             ok_rep.headers().get(header::CACHE_CONTROL).unwrap(),
             "no-store, max-age=0"
         );
+    }
+
+    #[tokio::test]
+    async fn unauthenticated_host_guard_blocks_dns_rebinding() {
+        let allowed =
+            build_loopback_allowed_hosts(SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 8091));
+        let src = Arc::new(BatchSource::Demo(DemoSource::new()));
+        let (app, _tmp) = build_test_app_with_source(src, None, false, true, Some(allowed));
+
+        let evil = app
+            .clone()
+            .oneshot(
+                HttpRequest::builder()
+                    .uri("/api/finance/state")
+                    .header(header::HOST, "attacker.example:8091")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(evil.status(), StatusCode::FORBIDDEN);
+        assert!(evil.headers().contains_key(header::X_FRAME_OPTIONS));
+
+        let ok = app
+            .oneshot(
+                HttpRequest::builder()
+                    .uri("/api/finance/state")
+                    .header(header::HOST, "localhost:8091")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(ok.status(), StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn bonus_close_fails_closed_when_source_unavailable() {
+        // Bind an ephemeral port and immediately drop the listener so connection is refused.
+        let dead_listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let dead_addr = dead_listener.local_addr().unwrap();
+        drop(dead_listener);
+
+        let bs = BackendSource::new(&format!("http://{dead_addr}"), None, false).unwrap();
+        let src = Arc::new(BatchSource::Backend(bs));
+        let tok = "finance-strict-close-token";
+        let (app, _tmp) = build_test_app_with_source(src, Some(tok), false, false, None);
+
+        let create_resp = app
+            .clone()
+            .oneshot(
+                HttpRequest::builder()
+                    .method("POST")
+                    .uri("/api/finance/bonus")
+                    .header(header::AUTHORIZATION, format!("Bearer {tok}"))
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        r#"{"batch_id":"LOT-OFFLINE-1","pool_major":"1000.00","currency":"EUR","chain_id":"chain-1","chain_name":"Chain 1","allowed_countries":["ES"]}"#,
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(create_resp.status(), StatusCode::OK);
+        let created: serde_json::Value = serde_json::from_slice(
+            &to_bytes(create_resp.into_body(), 1024 * 1024)
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        let cid = created["contract"]["id"].as_str().unwrap();
+
+        let close_resp = app
+            .oneshot(
+                HttpRequest::builder()
+                    .method("POST")
+                    .uri(format!("/api/finance/bonus/{cid}/close"))
+                    .header(header::AUTHORIZATION, format!("Bearer {tok}"))
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from("{}"))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(close_resp.status(), StatusCode::BAD_GATEWAY);
+        let j: serde_json::Value =
+            serde_json::from_slice(&to_bytes(close_resp.into_body(), 1024 * 1024).await.unwrap())
+                .unwrap();
+        assert_eq!(j["error"], "SOURCE_UNAVAILABLE");
+    }
+
+    #[tokio::test]
+    async fn money_rejects_json_float_and_auth_returns_www_authenticate_and_local_checkpoint() {
+        let tok = "finance-token-check";
+        let (app, _, _tmp) = build_test_app(Some(tok), false, false);
+
+        // 401 must carry WWW-Authenticate: Bearer
+        let r_unauth = app
+            .clone()
+            .oneshot(
+                HttpRequest::builder()
+                    .uri("/api/finance/state")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(r_unauth.status(), StatusCode::UNAUTHORIZED);
+        assert_eq!(
+            r_unauth.headers().get(header::WWW_AUTHENTICATE).unwrap(),
+            "Bearer"
+        );
+
+        // JSON float sum_major must be rejected
+        let r_float = app
+            .clone()
+            .oneshot(
+                HttpRequest::builder()
+                    .method("POST")
+                    .uri("/api/finance/escrow")
+                    .header(header::AUTHORIZATION, format!("Bearer {tok}"))
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        r#"{"batch_id":"DEMO-LOT-0001","sum_major":100.1,"currency":"EUR","manufacturer":"M","distributor":"D","zone":{"dealer_id":"d1","country":"ES"}}"#,
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(r_float.status(), StatusCode::BAD_REQUEST);
+
+        // Default-port :80 Origin matches bare Host; non-demo checkpoint records kind="local"
+        let r_cp = app
+            .oneshot(
+                HttpRequest::builder()
+                    .method("POST")
+                    .uri("/api/finance/checkpoint")
+                    .header(header::AUTHORIZATION, format!("Bearer {tok}"))
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .header(header::HOST, "127.0.0.1")
+                    .header(header::ORIGIN, "http://127.0.0.1:80")
+                    .body(Body::from("{}"))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(r_cp.status(), StatusCode::OK);
+        let j_cp: serde_json::Value =
+            serde_json::from_slice(&to_bytes(r_cp.into_body(), 1024 * 1024).await.unwrap())
+                .unwrap();
+        assert_eq!(j_cp["checkpoint"]["kind"], "local");
     }
 }

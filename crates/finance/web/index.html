@@ -370,7 +370,7 @@ const I18N = {
     emptyLedger: 'Проводок пока нет', emptyCp: 'Чекпоинтов пока нет.',
     stepsDeposit: 'депозит', stepsShip: 'отгрузка', stepsAccept: 'приёмка', stepsPay: 'выплата',
     stepCancelled: 'отменён — депозит возвращён',
-    btnLock: 'Зафиксировать депозит', btnRelease: 'Выплатить производителю', btnCancel: 'Отменить',
+    btnLock: 'Зафиксировать депозит', btnRelease: 'Выплатить производителю', btnCancel: 'Отменить', btnClose: 'Закрыть',
     btnPay: 'Выплатить', btnPayout: 'Выплатить начисленное',
     manualPay: 'ручная выплата',
     stDraft: 'создан', stLocked: 'депозит заблокирован', stAccepted: 'принят', stReleased: 'выплачен',
@@ -402,7 +402,7 @@ const I18N = {
     trancheTerm: 'по сроку договора',
     trancheDue: 'наступил срок договора — плановая выплата',
     noteEscrowTopup: 'докрытие депозита эскроу перед выплатой',
-    noteEscrowLock: 'депозит дистрибьютора заблокирован под поставку',
+    noteEscrowLock: 'депозит дистрибьютора ({0}) заблокирован под поставку',
     noteEscrowCancel: 'возврат депозита: {0}',
     noteReleaseAuto: 'авто-выплата: приёмка подтверждена custody-чекпоинтом',
     noteReleaseManual: 'выплата по команде оператора (приёмка подтверждена)',
@@ -449,7 +449,7 @@ const I18N = {
     emptyLedger: 'No entries yet', emptyCp: 'No checkpoints yet.',
     stepsDeposit: 'deposit', stepsShip: 'shipment', stepsAccept: 'acceptance', stepsPay: 'payout',
     stepCancelled: 'cancelled — deposit returned',
-    btnLock: 'Lock deposit', btnRelease: 'Pay the manufacturer', btnCancel: 'Cancel',
+    btnLock: 'Lock deposit', btnRelease: 'Pay the manufacturer', btnCancel: 'Cancel', btnClose: 'Close',
     btnPay: 'Pay', btnPayout: 'Pay accrued',
     manualPay: 'manual payout',
     stDraft: 'draft', stLocked: 'deposit locked', stAccepted: 'accepted', stReleased: 'paid',
@@ -481,7 +481,7 @@ const I18N = {
     trancheTerm: 'by contract term',
     trancheDue: 'contract term reached — scheduled payment',
     noteEscrowTopup: 'escrow deposit top-up before release',
-    noteEscrowLock: 'distributor deposit locked against delivery',
+    noteEscrowLock: 'distributor deposit ({0}) locked against delivery',
     noteEscrowCancel: 'deposit refunded: {0}',
     noteReleaseAuto: 'auto-release: acceptance confirmed by the custody checkpoint',
     noteReleaseManual: 'released by operator command (acceptance confirmed)',
@@ -528,7 +528,7 @@ const I18N = {
     emptyLedger: 'Noch keine Buchungen', emptyCp: 'Noch keine Checkpoints.',
     stepsDeposit: 'Depot', stepsShip: 'Versand', stepsAccept: 'Abnahme', stepsPay: 'Auszahlung',
     stepCancelled: 'storniert — Depot zurück',
-    btnLock: 'Depot sperren', btnRelease: 'An Hersteller auszahlen', btnCancel: 'Stornieren',
+    btnLock: 'Depot sperren', btnRelease: 'An Hersteller auszahlen', btnCancel: 'Stornieren', btnClose: 'Schließen',
     btnPay: 'Auszahlen', btnPayout: 'Aufgelaufenes auszahlen',
     manualPay: 'manuelle Auszahlung',
     stDraft: 'angelegt', stLocked: 'Depot gesperrt', stAccepted: 'abgenommen', stReleased: 'ausgezahlt',
@@ -560,7 +560,7 @@ const I18N = {
     trancheTerm: 'nach Vertragslaufzeit',
     trancheDue: 'Vertragslaufzeit erreicht — planmäßige Zahlung',
     noteEscrowTopup: 'Auffüllung des Treuhand-Depots vor der Auszahlung',
-    noteEscrowLock: 'Händler-Depot für die Lieferung gesperrt',
+    noteEscrowLock: 'Händler-Depot ({0}) für die Lieferung gesperrt',
     noteEscrowCancel: 'Depot zurückgezahlt: {0}',
     noteReleaseAuto: 'Auto-Auszahlung: Annahme durch Custody-Checkpoint bestätigt',
     noteReleaseManual: 'Auszahlung per Operator-Befehl (Annahme bestätigt)',
@@ -607,7 +607,7 @@ const I18N = {
     emptyLedger: 'Aún no hay asientos', emptyCp: 'Aún no hay checkpoints.',
     stepsDeposit: 'depósito', stepsShip: 'envío', stepsAccept: 'recepción', stepsPay: 'pago',
     stepCancelled: 'cancelado — depósito devuelto',
-    btnLock: 'Bloquear depósito', btnRelease: 'Pagar al fabricante', btnCancel: 'Cancelar',
+    btnLock: 'Bloquear depósito', btnRelease: 'Pagar al fabricante', btnCancel: 'Cancelar', btnClose: 'Cerrar',
     btnPay: 'Pagar', btnPayout: 'Pagar lo devengado',
     manualPay: 'pago manual',
     stDraft: 'creado', stLocked: 'depósito bloqueado', stAccepted: 'aceptado', stReleased: 'pagado',
@@ -639,7 +639,7 @@ const I18N = {
     trancheTerm: 'por plazo del contrato',
     trancheDue: 'plazo del contrato cumplido — pago previsto',
     noteEscrowTopup: 'cobertura del depósito en escrow antes del pago',
-    noteEscrowLock: 'depósito del distribuidor bloqueado para la entrega',
+    noteEscrowLock: 'depósito del distribuidor ({0}) bloqueado para la entrega',
     noteEscrowCancel: 'devolución del depósito: {0}',
     noteReleaseAuto: 'pago automático: recepción confirmada por el checkpoint de custodia',
     noteReleaseManual: 'pago por orden del operador (recepción confirmada)',
@@ -686,7 +686,7 @@ const I18N = {
     emptyLedger: '暂无分录', emptyCp: '暂无检查点。',
     stepsDeposit: '保证金', stepsShip: '发货', stepsAccept: '验收', stepsPay: '付款',
     stepCancelled: '已取消 — 保证金已退还',
-    btnLock: '冻结保证金', btnRelease: '向生产商付款', btnCancel: '取消',
+    btnLock: '冻结保证金', btnRelease: '向生产商付款', btnCancel: '取消', btnClose: '关闭',
     btnPay: '付款', btnPayout: '支付已计提',
     manualPay: '手动付款',
     stDraft: '已创建', stLocked: '保证金已冻结', stAccepted: '已验收', stReleased: '已付款',
@@ -718,7 +718,7 @@ const I18N = {
     trancheTerm: '按合同期限',
     trancheDue: '合同期限已到 — 计划付款',
     noteEscrowTopup: '放款前补充托管保证金',
-    noteEscrowLock: '经销商保证金已锁定（待交付）',
+    noteEscrowLock: '经销商（{0}）保证金已锁定（待交付）',
     noteEscrowCancel: '保证金退回：{0}',
     noteReleaseAuto: '自动放款：托管检查点已确认收货',
     noteReleaseManual: '操作员指令放款（已确认收货）',
@@ -739,7 +739,7 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<'
 function t(k) { return (I18N[cur] && hasOwn(I18N[cur], k) && I18N[cur][k]) || k; }
 function tf(k, vars) {
   let s = t(k);
-  for (const [n, v] of Object.entries(vars)) s = s.replace('{' + n + '}', String(v ?? ''));
+  for (const [n, v] of Object.entries(vars)) s = s.replace('{' + n + '}', () => String(v ?? ''));
   return s;
 }
 const NOTE_KEYS = {
@@ -766,9 +766,9 @@ function noteText(e) {
       ? t(subKey).replace(/\{(\d+)\}/g, (m, i) => (subArgs[+i] !== undefined ? String(subArgs[+i]) : m))
       : '';
     return t('noteTranche')
-      .replace('{0}', args[0] !== undefined ? String(args[0]) : '')
-      .replace('{1}', args[1] !== undefined ? String(args[1]) : '')
-      .replace('{2}', sub);
+      .replace('{0}', () => (args[0] !== undefined ? String(args[0]) : ''))
+      .replace('{1}', () => (args[1] !== undefined ? String(args[1]) : ''))
+      .replace('{2}', () => sub);
   }
   const key = e.note_key && hasOwn(NOTE_KEYS, e.note_key) ? NOTE_KEYS[e.note_key] : null;
   if (!key || !hasOwn(I18N[cur], key)) return e.note || '';
@@ -777,8 +777,28 @@ function noteText(e) {
 }
 
 function money(m, curCode) {
-  const v = (Number(m) || 0) / 100;
-  const s = new Intl.NumberFormat(LOCALES[cur_lang()].nf, { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(v);
+  const nf = LOCALES[cur_lang()].nf;
+  let s;
+  try {
+    const bi = typeof m === 'bigint' ? m
+      : (typeof m === 'number' && Number.isInteger(m)) ? BigInt(m)
+      : (typeof m === 'string' && /^-?\d+$/.test(m.trim())) ? BigInt(m.trim())
+      : null;
+    if (bi !== null) {
+      const neg = bi < 0n;
+      const abs = neg ? -bi : bi;
+      const whole = abs / 100n;
+      const cents = String(abs % 100n).padStart(2, '0');
+      const parts = new Intl.NumberFormat(nf, { minimumFractionDigits: 2, maximumFractionDigits: 2 }).formatToParts(-1.1);
+      const dec = (parts.find(p => p.type === 'decimal') || { value: '.' }).value;
+      const minus = (parts.find(p => p.type === 'minusSign') || { value: '-' }).value;
+      s = (neg ? minus : '') + new Intl.NumberFormat(nf, { maximumFractionDigits: 0 }).format(whole) + dec + cents;
+    }
+  } catch {}
+  if (s === undefined) {
+    const v = (Number(m) || 0) / 100;
+    s = new Intl.NumberFormat(nf, { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(v);
+  }
   return esc(s) + (curCode ? '\u00A0' + esc(curCode) : '');
 }
 
@@ -899,6 +919,11 @@ async function api(path, body) {
     err.authRequired = true;
     throw err;
   }
+  if (r.status === 403 && j && j.error === 'AUTH_NOT_CONFIGURED') {
+    authPaused = true;
+    clearTimeout(refreshTimer);
+    throw new Error(j.message || 'API auth not configured on server');
+  }
   if (!j.ok) throw new Error(j.message || j.error || 'HTTP ' + r.status);
   return j;
 }
@@ -930,24 +955,28 @@ async function downloadReport(href) {
 }
 
 let refreshTimer = null;
+let refreshSeq = 0;
 async function refresh() {
-  try {
-    STATE = await api('/api/finance/state');
-    authPaused = false;
-    updateAuthButton();
-    render();
-    return true;
-  } catch (e) {
-    if (e && e.authRequired) {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const seq = ++refreshSeq;
+    try {
+      const nextState = await api('/api/finance/state');
+      if (seq !== refreshSeq) return true;
+      STATE = nextState;
+      authPaused = false;
+      updateAuthButton();
+      render();
+      return true;
+    } catch (e) {
+      if (seq !== refreshSeq) return false;
       toast(t('errConn') + ' ' + e.message, true);
-      if (promptAuthToken()) {
-        return refresh();
+      if (e && e.authRequired && attempt < 2 && promptAuthToken()) {
+        continue;
       }
       return false;
     }
-    toast(t('errConn') + ' ' + e.message, true);
-    return false;
   }
+  return false;
 }
 async function scheduleRefresh() {
   const gen = ++pollGen;
@@ -1047,7 +1076,7 @@ function escrowCard(c) {
   const z = c.zone || {};
   return `<div class="contract">
     <div class="head"><span class="id">${esc(c.id)}</span><span class="title">${esc(t('escTitle'))} · ${money(c.sum, c.currency)}</span>${statusChip(c.status)}<span class="badge gray">${c.auto_release ? 'auto-release' : esc(t('manualPay'))}</span></div>
-    <div class="sub">${partiesLine(c)} · ${esc(t('batch'))} ${esc(c.batch_id)} ${c.label ? '· ' + esc(c.label) : ''} · ${esc(t('zoneAccept'))}: ${esc(z.name || z.dealer_id)} (${esc(z.country)})</div>
+    <div class="sub">${partiesLine(c)} · ${esc(t('batch'))} ${esc(c.batch_id)} ${c.label ? '· ' + esc(c.label) : ''} · ${esc(t('zoneAccept'))}: ${esc(z.name || z.dealer_id)}${z.country ? ' (' + esc(z.country) + ')' : ''}</div>
     ${tl}
     <div class="sub muted">${esc(t('acceptedAt'))}: ${esc(c.accepted_at ? ts2str(c.accepted_at) : '—')} · ${esc(t('releasedAt'))}: ${esc(c.released_at ? ts2str(c.released_at) : '—')} · ${esc(t('redeemed'))}: ${esc(c.units_redeemed || 0)}/${esc(c.units_total || '—')} ${esc(t('units'))}</div>
     <div style="display:flex;gap:8px;flex-wrap:wrap">${actions.join('')}</div>
@@ -1090,7 +1119,7 @@ function bonCard(c) {
       <div class="kpi"><div class="t">${esc(t('kpiBonusPaid'))}</div><div class="v">${money(c.paid_money || 0, c.currency)}</div><div class="s">${esc(t('kpiBonusPaidS'))}</div></div>
       <div class="kpi ${c.blocked_units ? 'danger' : ''}"><div class="t">${esc(t('kpiBonusBlocked'))}</div><div class="v">${esc(c.blocked_units || 0)} ${esc(t('units'))}</div><div class="s">${esc(t('kpiBonusBlockedS'))} ${money(c.blocked_money || 0, c.currency)} ${esc(t('notAccrued'))}</div></div>
     </div>
-    <div style="display:flex;gap:8px">${c.status === 'active' ? `<button type="button" class="act primary" data-action="bonus-payout" data-id="${esc(c.id)}" ${(c.accrued_money || 0) <= 0 || isBusyAction('bonus-payout', c.id) ? 'disabled' : ''}>${esc(t('btnPayout'))}</button><button type="button" class="act" data-action="bonus-close" data-id="${esc(c.id)}" ${(c.accrued_money || 0) > 0 || isBusyAction('bonus-close', c.id) ? 'disabled' : ''}>${esc(t('btnCancel'))}</button>` : ''}</div>
+    <div style="display:flex;gap:8px">${c.status === 'active' ? `<button type="button" class="act primary" data-action="bonus-payout" data-id="${esc(c.id)}" ${(c.accrued_money || 0) <= 0 || isBusyAction('bonus-payout', c.id) ? 'disabled' : ''}>${esc(t('btnPayout'))}</button><button type="button" class="act" data-action="bonus-close" data-id="${esc(c.id)}" ${(c.accrued_money || 0) > 0 || isBusyAction('bonus-close', c.id) ? 'disabled' : ''}>${esc(t('btnClose'))}</button>` : ''}</div>
   </div>`;
 }
 
@@ -1112,7 +1141,7 @@ document.addEventListener('click', async (ev) => {
   if (inFlightActions.has(key)) return;
   const encId = encodeURIComponent(id);
   if (action === 'escrow-cancel' && !confirm(tf('tCancelAsk', { id }))) return;
-  if (action === 'bonus-close' && !confirm(t('btnCancel') + ' ' + id + '?')) return;
+  if (action === 'bonus-close' && !confirm(t('btnClose') + ' ' + id + '?')) return;
   inFlightActions.add(key);
   btn.disabled = true;
   try {
@@ -1139,6 +1168,7 @@ document.addEventListener('click', async (ev) => {
       await api(`/api/finance/bonus/${encId}/close`, {});
       toast(t('stClosed'));
     }
+    inFlightActions.delete(key);
     await refresh();
   } catch (e) {
     handleActionErr(e);
@@ -1156,8 +1186,8 @@ function withFormLock(fn) {
 }
 
 function checkpoint() { withFormLock(() => api('/api/finance/checkpoint', {}).then(j => { toast(tf('tCheckpoint', { h: j.checkpoint.height })); return refresh(); }).catch(handleActionErr)); }
-function demoTransfer() { withFormLock(() => api('/api/finance/demo/transfer', { batch_id: 'DEMO-LOT-0001', holder: 'dist-madrid', zone: 'Madrid', country: 'ES' }).then(() => { toast(tf('tDemoTransfer', { zone: 'dist-madrid', cc: 'ES' })); setTimeout(refresh, 400); }).catch(handleActionErr)); }
-function demoRedeem(n, cc) { withFormLock(() => api('/api/finance/demo/redeem', { batch_id: 'DEMO-LOT-0001', count: n, country: cc }).then(j => { toast(tf('tRedeemed', { n: j.redeemed, cc })); setTimeout(refresh, 400); }).catch(handleActionErr)); }
+function demoTransfer() { withFormLock(() => api('/api/finance/demo/transfer', { batch_id: 'DEMO-LOT-0001', holder: 'dist-madrid', zone: 'Madrid', country: 'ES' }).then(() => { toast(tf('tDemoTransfer', { zone: 'dist-madrid', cc: 'ES' })); return refresh(); }).catch(handleActionErr)); }
+function demoRedeem(n, cc) { withFormLock(() => api('/api/finance/demo/redeem', { batch_id: 'DEMO-LOT-0001', count: n, country: cc }).then(j => { toast(tf('tRedeemed', { n: j.redeemed, cc })); return refresh(); }).catch(handleActionErr)); }
 
 function parseTrancheStrict(raw) {
   const s = String(raw || '').trim();

@@ -124,6 +124,8 @@ pub struct Contract {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub custody_country: String,
     #[serde(default, skip_serializing_if = "is_zero_i64")]
+    pub custody_since: i64,
+    #[serde(default, skip_serializing_if = "is_zero_i64")]
     pub accepted_at: i64,
     #[serde(default, skip_serializing_if = "is_zero_i64")]
     pub released_at: i64,
@@ -163,17 +165,6 @@ impl Contract {
     #[must_use]
     pub fn account_accrued(&self) -> String {
         format!("bonus:accrued:{}", self.chain_id)
-    }
-
-    #[must_use]
-    pub fn bonus_per_unit(&self) -> Money {
-        let Ok(units_i64) = i64::try_from(self.units_total) else {
-            return Money::ZERO;
-        };
-        if units_i64 <= 0 {
-            return Money::ZERO;
-        }
-        Money(self.pool.minor() / units_i64)
     }
 
     #[must_use]

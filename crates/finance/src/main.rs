@@ -6,10 +6,11 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use clap::Parser;
+use geocoin_parts_core::load_secret_from_file_or_env;
+use geocoin_parts_core::server::{build_loopback_allowed_hosts, shutdown_signal};
 use geocoin_parts_finance::api::{FinanceServerState, build_router};
 use geocoin_parts_finance::engine::FinanceEngine;
 use geocoin_parts_finance::source::{BackendSource, BatchSource, DemoSource};
-use zeroize::Zeroizing;
 
 #[derive(Parser, Debug)]
 #[command(
@@ -54,16 +55,6 @@ struct Args {
     poll_secs: u64,
 }
 
-fn read_secret_file(p: &PathBuf) -> Result<Zeroizing<String>> {
-    let raw =
-        Zeroizing::new(fs::read_to_string(p).with_context(|| format!("read {}", p.display()))?);
-    let trimmed = raw.trim().to_string();
-    if trimmed.is_empty() {
-        bail!("secret file {} is empty", p.display());
-    }
-    Ok(Zeroizing::new(trimmed))
-}
-
 #[tokio::main]
 async fn main() -> Result<()> {
     tracing_subscriber::fmt()
@@ -88,41 +79,19 @@ async fn main() -> Result<()> {
             "demo".to_string(),
         )
     } else {
-        let backend_tok = if let Some(ref p) = args.backend_token_file {
-            Some(read_secret_file(p)?)
-        } else if let Ok(v) = std::env::var("GEOCOIN_ADMIN_TOKEN") {
-            let v = Zeroizing::new(v);
-            let t = v.trim().to_string();
-            if t.is_empty() {
-                None
-            } else {
-                Some(Zeroizing::new(t))
-            }
-        } else {
-            None
-        };
+        let backend_tok =
+            load_secret_from_file_or_env(args.backend_token_file.as_deref(), "GEOCOIN_ADMIN_TOKEN")
+                .context("load backend auth token")?;
         let bs = BackendSource::new(&args.backend, backend_tok, args.allow_insecure_backend_http)?;
         (Arc::new(BatchSource::Backend(bs)), args.backend.clone())
     };
 
-    let admin_token = if let Some(ref p) = args.admin_token_file {
-        Some(read_secret_file(p)?)
-    } else if let Ok(v) = std::env::var("GEOCOIN_FINANCE_TOKEN") {
-        let v = Zeroizing::new(v);
-        let t = v.trim().to_string();
-        if t.is_empty() {
-            None
-        } else {
-            Some(Zeroizing::new(t))
-        }
-    } else {
-        None
-    };
+    let admin_token =
+        load_secret_from_file_or_env(args.admin_token_file.as_deref(), "GEOCOIN_FINANCE_TOKEN")
+            .context("load finance admin token")?;
 
-    if admin_token.is_none()
-        && (args.allow_insecure_dev || args.demo)
-        && !args.addr.ip().is_loopback()
-    {
+    let unauthenticated_dev = admin_token.is_none() && (args.allow_insecure_dev || args.demo);
+    if unauthenticated_dev && !args.addr.ip().is_loopback() {
         bail!(
             "refusing to bind unauthenticated --demo / --allow-insecure-dev finance API on non-loopback address {} (configure --admin-token-file / GEOCOIN_FINANCE_TOKEN or bind to 127.0.0.1)",
             args.addr
@@ -158,18 +127,26 @@ async fn main() -> Result<()> {
         })
     };
 
+    let listener = tokio::net::TcpListener::bind(args.addr).await?;
+    let local_addr = listener.local_addr().unwrap_or(args.addr);
+    let allowed_hosts = if unauthenticated_dev {
+        Some(build_loopback_allowed_hosts(local_addr))
+    } else {
+        None
+    };
+
     let state = Arc::new(FinanceServerState {
         eng,
         demo: args.demo,
         source_label,
         admin_token,
         allow_insecure_dev: args.allow_insecure_dev,
+        allowed_hosts,
     });
     let app = build_router(state);
-    let listener = tokio::net::TcpListener::bind(args.addr).await?;
     tracing::info!(
         "GeoCoin Parts finance contour listening on http://{} (demo={})",
-        args.addr,
+        local_addr,
         args.demo
     );
 
@@ -183,29 +160,4 @@ async fn main() -> Result<()> {
     let _ = bg_handle.await;
 
     Ok(())
-}
-
-async fn shutdown_signal() {
-    let ctrl_c = async {
-        let _ = tokio::signal::ctrl_c().await;
-    };
-    #[cfg(unix)]
-    let terminate = async {
-        match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
-            Ok(mut sig) => {
-                sig.recv().await;
-            }
-            Err(e) => {
-                tracing::error!("failed to register SIGTERM handler: {e}");
-                std::future::pending::<()>().await;
-            }
-        }
-    };
-    #[cfg(not(unix))]
-    let terminate = std::future::pending::<()>();
-
-    tokio::select! {
-        _ = ctrl_c => {},
-        _ = terminate => {},
-    }
 }

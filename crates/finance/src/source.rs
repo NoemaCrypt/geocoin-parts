@@ -7,10 +7,10 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use geocoin_parts_core::{
-    CountryCode, FinanceBatchState, FinanceCustody, FinanceRedemption, validate_batch_id_param,
-    validate_party_name,
+    CountryCode, FinanceBatchState, FinanceCustody, FinanceRedemption, Hash32,
+    validate_batch_id_param, validate_party_name,
 };
-use url::Url;
+use url::{Host, Url};
 use zeroize::Zeroizing;
 
 const MAX_BACKEND_RESP_BYTES: usize = 16 * 1024 * 1024;
@@ -55,9 +55,18 @@ impl BackendSource {
     ) -> Result<Self> {
         let base =
             Url::parse(base_url).with_context(|| format!("invalid backend URL {base_url:?}"))?;
-        let is_loopback = base
-            .host_str()
-            .is_some_and(|h| h == "127.0.0.1" || h == "localhost" || h == "::1" || h == "[::1]");
+        if !base.username().is_empty() || base.password().is_some() {
+            bail!("backend URL must not contain userinfo credentials");
+        }
+        if base.query().is_some() || base.fragment().is_some() {
+            bail!("backend base URL must not contain query or fragment");
+        }
+        let is_loopback = match base.host() {
+            Some(Host::Domain(d)) => d.eq_ignore_ascii_case("localhost"),
+            Some(Host::Ipv4(v4)) => v4.is_loopback(),
+            Some(Host::Ipv6(v6)) => v6.is_loopback(),
+            None => false,
+        };
         match base.scheme() {
             "https" => {}
             "http" if is_loopback || allow_insecure_http => {}
@@ -67,6 +76,7 @@ impl BackendSource {
             _ => bail!("backend URL must be http:// or https://"),
         }
         let client = reqwest::Client::builder()
+            .connect_timeout(Duration::from_secs(3))
             .timeout(Duration::from_secs(5))
             .redirect(reqwest::redirect::Policy::none())
             .build()
@@ -98,7 +108,15 @@ impl BackendSource {
         }
         let mut resp = req.send().await.with_context(|| format!("GET {target}"))?;
         if !resp.status().is_success() {
-            bail!("backend {target} returned HTTP {}", resp.status());
+            let status = resp.status();
+            if status == reqwest::StatusCode::UNAUTHORIZED
+                || status == reqwest::StatusCode::FORBIDDEN
+            {
+                tracing::error!(
+                    "backend {target} rejected finance poll with HTTP {status} (check --backend-token-file / GEOCOIN_ADMIN_TOKEN)"
+                );
+            }
+            bail!("backend {target} returned HTTP {status}");
         }
         if let Some(len) = resp.content_length() {
             if len > MAX_BACKEND_RESP_BYTES as u64 {
@@ -118,7 +136,15 @@ impl BackendSource {
         if !st.ok {
             bail!("backend {target} returned ok=false for batch {safe_id}");
         }
-        if !st.batch_id.is_empty() && st.batch_id != safe_id {
+        if st.batch_id.trim().is_empty() {
+            bail!("backend {target} returned empty batch_id for {safe_id}");
+        }
+        let id_matches = if Hash32::from_hex(&safe_id).is_ok() {
+            st.batch_id.trim().eq_ignore_ascii_case(&safe_id)
+        } else {
+            st.batch_id.trim() == safe_id
+        };
+        if !id_matches {
             bail!(
                 "backend {target} returned mismatched batch_id {:?} for {safe_id}",
                 st.batch_id
